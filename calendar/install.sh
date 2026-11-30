@@ -16,15 +16,16 @@ systemctl daemon-reload
 if [ ! -f "$CONF" ]; then
     mkdir -p /home/root/.config
     cp "$SCRIPT_DIR/remarkable-calendar.conf" "$CONF"
+    chmod 600 "$CONF"
     echo "Created config: $CONF"
-    echo ">>> Edit it and set your ics_url! <<<"
+    echo ">>> Edit it and set caldav_password (or ics_url)! <<<"
 else
     echo "Config already exists: $CONF"
 fi
 
 echo ""
 echo "Installed! Next steps:"
-echo "  1. Edit $CONF and set your ics_url"
+echo "  1. Edit $CONF and set caldav_password (or ics_url)"
 echo "  2. Test:  /home/root/.python/bin/python3 $SCRIPT_DIR/remarkable-calendar.py --no-restart"
 echo "  3. Enable timer:  systemctl enable --now remarkable-calendar.timer"
 echo ""
