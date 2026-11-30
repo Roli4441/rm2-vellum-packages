@@ -45,7 +45,8 @@ postinstall() {
 	chroot "$chroot" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin \
 		DEBIAN_FRONTEND=noninteractive /bin/sh -c \
 		"apt-get update -qq && apt-get install -y --no-install-recommends \
-		chromium chromium-sandbox fonts-dejavu-core tigervnc-standalone-server && \n		(id browser >/dev/null 2>&1 || useradd -m -s /usr/sbin/nologin browser)"
+		chromium chromium-sandbox fonts-dejavu-core tigervnc-standalone-server &&
+		(id browser >/dev/null 2>&1 || useradd -m -s /usr/sbin/nologin browser)"
 	cp "$chroot"/usr/share/icons/hicolor/128x128/apps/chromium.png "$appdir"/icon.png 2>/dev/null
 	echo ""
 	echo "Chromium installed! Refresh AppLoad to see it in the launcher."
