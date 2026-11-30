@@ -16,7 +16,7 @@ Az e-ink miatt minden mozgó pixel szellemképet hagy, ezért a szabályok a nyu
 - Magyar feliratok, rövid igék: Frissítés, Vissza, Bezár, Következő cikk.
 - **Offline is mutat valamit.** Nyitáskor azonnal a legutóbb letöltött adat látszik, a frissítés csak lecseréli.
   Ha nincs net, az állapotsor mondja meg: „Hiba: … · mentett adat: 07:12”. Háttérprogram nélküli appban erre
-  a `Cache.js` való (a Hírek saját adatbázist használ), a Claude és a Tinta Go-háttérprogramja maga ment.
+  a `Cache.js` való (a Hírek is ezt használja), a Claude és a Tinta Go-háttérprogramja maga ment.
 - Mértékegység a tablet valódi pixele (1404 × 1872), a manifestben `"supportsScaling": false`.
 
 ## Elemek (`ui/`)
