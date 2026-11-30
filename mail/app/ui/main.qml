@@ -1,5 +1,6 @@
 import QtQuick 2.15
 import "Theme.js" as Theme
+import "Cache.js" as Cache
 
 // AppLoad frontend: reads the rm-mail feed on the VM. FEED_URL is filled in by build.py.
 AppWindow {
@@ -9,6 +10,8 @@ AppWindow {
     property var messages: []
     property var current: null
     property string status: ""
+    // When the inbox on screen was downloaded; it stays while offline or refreshing.
+    property string savedAt: ""
 
     property var pending: null
 
@@ -27,8 +30,8 @@ AppWindow {
             var data = null;
             try { data = JSON.parse(xhr.responseText); } catch (e) {}
             if (xhr.status === 200 && data) onDone(data);
-            else if (xhr.status === 0) root.status = "Hiba: nem érhető el a szerver (nincs wifi, vagy HTTPS-hiba)";
-            else root.status = "Hiba: " + (data && data.error ? data.error : ("HTTP " + xhr.status));
+            else if (xhr.status === 0) root.fail("nem érhető el a szerver (nincs wifi, vagy HTTPS-hiba)");
+            else root.fail(data && data.error ? data.error : ("HTTP " + xhr.status));
         };
         xhr.open("GET", feedUrl + path);
         xhr.send();
@@ -44,14 +47,20 @@ AppWindow {
             var xhr = root.pending;
             root.pending = null;
             xhr.abort();
-            root.status = "Hiba: a szerver nem válaszolt időben";
+            root.fail("a szerver nem válaszolt időben");
         }
     }
 
+    function fail(message) {
+        status = "Hiba: " + message + (savedAt !== "" ? " · mentett adat: " + savedAt : "");
+    }
+
     function refresh() {
-        status = "Frissítés…";
+        status = "Frissítés…" + (savedAt !== "" ? " · mentett adat: " + savedAt : "");
         request("/inbox", function(d) {
             messages = d.messages || [];
+            Cache.save("rm-mail/inbox", messages);
+            savedAt = Qt.formatTime(new Date(), "HH:mm");
             var errors = d.errors || [];
             if (errors.length) status = errors.join("\n");
             else if (!messages.length) status = "Nincs levél a beérkezettek között";
@@ -59,9 +68,21 @@ AppWindow {
         });
     }
 
+    // An opened message is kept too (the newest 100), so it reads again offline.
     function open(m) {
+        var key = "rm-mail/msg/" + m.account + "/" + m.uid;
+        var hit = Cache.load(key);
+        if (hit) {
+            current = hit.value;
+            return;
+        }
         status = "Betöltés…";
-        request("/msg/" + m.account + "/" + m.uid, function(d) { current = d; status = ""; });
+        request("/msg/" + m.account + "/" + m.uid, function(d) {
+            current = d;
+            status = "";
+            Cache.save(key, d);
+            Cache.prune("rm-mail/msg/", 100);
+        });
     }
 
     function shortDate(ts) {
@@ -70,7 +91,14 @@ AppWindow {
         return d.toDateString() === now.toDateString() ? Qt.formatTime(d, "HH:mm") : Qt.formatDate(d, "MM.dd.");
     }
 
-    Component.onCompleted: refresh()
+    Component.onCompleted: {
+        var hit = Cache.load("rm-mail/inbox");
+        if (hit) {
+            messages = hit.value;
+            savedAt = Cache.when(hit.saved);
+        }
+        refresh();
+    }
 
     Header {
         id: header

@@ -14,6 +14,9 @@ Az e-ink miatt minden mozgó pixel szellemképet hagy, ezért a szabályok a nyu
   (frissítés ideje, hiba, betöltés). A gombok jobbra fent vannak.
 - Széltől 56 px margó, a blokkok között 28 px. A kártyák lekerekítése 28 px, a keretek 3 px vastagok.
 - Magyar feliratok, rövid igék: Frissítés, Vissza, Bezár, Következő cikk.
+- **Offline is mutat valamit.** Nyitáskor azonnal a legutóbb letöltött adat látszik, a frissítés csak lecseréli.
+  Ha nincs net, az állapotsor mondja meg: „Hiba: … · mentett adat: 07:12”. Háttérprogram nélküli appban erre
+  a `Cache.js` való (a Hírek saját adatbázist használ), a Claude és a Tinta Go-háttérprogramja maga ment.
 - Mértékegység a tablet valódi pixele (1404 × 1872), a manifestben `"supportsScaling": false`.
 
 ## Elemek (`ui/`)
@@ -30,6 +33,7 @@ Az e-ink miatt minden mozgó pixel szellemképet hagy, ezért a szabályok a nyu
 | `Label.qml` | szöveg Outfit betűvel, alapból 32 px |
 | `InkStroke.qml` | a fejléc tintacsíkja |
 | `Keyboard.qml` | saját billentyűzet (Tinta belépés, Claude) |
+| `Cache.js` | az utoljára letöltött adat mentése a tabletre: `Cache.save("app/kulcs", adat)`, `Cache.load(...)` |
 
 ## Használat
 

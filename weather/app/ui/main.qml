@@ -1,5 +1,6 @@
 import QtQuick 2.15
 import "Theme.js" as Theme
+import "Cache.js" as Cache
 import "idokep.js" as Idokep
 
 // AppLoad frontend: downloads the town's idokep.hu pages and shows them for e-ink.
@@ -15,6 +16,9 @@ AppWindow {
     property var hourly: []
     property var daily: []
     property string status: ""
+    // When the data on screen was downloaded; it stays while offline or refreshing.
+    property string savedAt: ""
+    readonly property string savedNote: now ? " · mentett adat: " + savedAt : ""
     // The hourly forecast, a page of hours at a time.
     property int hourPage: 0
     readonly property int hoursPerPage: 8
@@ -38,7 +42,7 @@ AppWindow {
 
     function fail(message) {
         timeout.stop();
-        status = "Hiba: " + message;
+        status = "Hiba: " + message + savedNote;
     }
 
     // XMLHttpRequest has no timeout of its own here; without this a hung request leaves "Frissítés…" forever.
@@ -51,7 +55,7 @@ AppWindow {
     function refresh() {
         var gen = ++generation;
         var name = town;
-        status = "Frissítés…";
+        status = "Frissítés…" + savedNote;
         timeout.restart();
         get(Idokep.currentUrl(name), gen, function(html) {
             var current = Idokep.parseCurrent(html, name);
@@ -60,6 +64,8 @@ AppWindow {
                 root.now = current;
                 root.hourly = f.hourly;
                 root.daily = f.daily;
+                Cache.save("idokep/" + name, { now: current, hourly: f.hourly, daily: f.daily });
+                root.savedAt = Qt.formatTime(new Date(), "HH:mm");
                 timeout.stop();
                 root.status = "Frissítve " + Qt.formatTime(new Date(), "HH:mm") + " · forrás: idokep.hu";
                 page.toTop();
@@ -71,8 +77,17 @@ AppWindow {
     function selectTown(i) {
         if (i === townIndex) return;
         townIndex = i;
-        now = null; hourly = []; daily = [];
+        showSaved();
         refresh();
+    }
+
+    function showSaved() {
+        var hit = Cache.load("idokep/" + town);
+        now = hit ? hit.value.now : null;
+        hourly = hit ? hit.value.hourly : [];
+        daily = hit ? hit.value.daily : [];
+        savedAt = hit ? Cache.when(hit.saved) : "";
+        hourPage = 0;
     }
 
     // "Gyenge északkeleti szél" -> "gyenge ÉK"
@@ -100,7 +115,7 @@ AppWindow {
 
     function signed(t) { return t === null || t === undefined ? "–" : t + "°"; }
 
-    Component.onCompleted: refresh()
+    Component.onCompleted: { showSaved(); refresh(); }
 
     // Refresh by itself while the app stays open.
     Timer { interval: 30 * 60 * 1000; repeat: true; running: true; onTriggered: root.refresh() }
