@@ -709,6 +709,9 @@ def _draw_weather_icon(img, x, y, icon_type, size=130):
 
 # Hosts whose ICS feeds write local wall-clock times with a "Z" (config).
 FAKE_UTC_HOSTS = set()
+# CalDAV calendars (name contains one of these, lower case) that were
+# imported from such a feed and so still carry the fake "Z" times.
+FAKE_UTC_CALENDARS = set()
 
 
 def fetch_ics(url, timeout=30):
@@ -800,7 +803,8 @@ def fetch_caldav(home_url, user, password, start_date, end_date):
             for cd in _dav(url, "REPORT", auth, report, "1").iter(
                     "{urn:ietf:params:xml:ns:caldav}calendar-data"):
                 if cd.text:
-                    texts.append(cd.text)
+                    fake = any(k in name.lower() for k in FAKE_UTC_CALENDARS)
+                    texts.append(utc_as_local(cd.text) if fake else cd.text)
                     n += 1
             print("  calendar: {} ({} events)".format(name, n))
         except Exception as ex:
@@ -1292,6 +1296,7 @@ def load_config(path):
         "caldav_user": "",
         "caldav_password": "",
         "fake_utc_hosts": "",
+        "fake_utc_calendars": "",
         "output": DEFAULT_OUTPUT,
         "days": str(DAYS_TO_SHOW),
         "restart_xochitl": "false",
@@ -1347,6 +1352,7 @@ def main():
     caldav_user = cfg.get("caldav_user", "")
     caldav_password = cfg.get("caldav_password", "")
     FAKE_UTC_HOSTS.update(h.strip().lower() for h in cfg.get("fake_utc_hosts", "").split(",") if h.strip())
+    FAKE_UTC_CALENDARS.update(c.strip().lower() for c in cfg.get("fake_utc_calendars", "").split(",") if c.strip())
 
     if not ics_url and not caldav_url:
         print("Error: no calendar source. Set caldav_url (+ caldav_user, caldav_password) "
