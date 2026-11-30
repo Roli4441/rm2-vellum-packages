@@ -13,7 +13,7 @@ AppWindow {
     property var article: null // the open item
     property var blocks: null  // its text, null while unknown
     property string status: ""
-    property string updated: Store.getMeta("updated")
+    property string updated: ""
     property bool busy: false
     // Each refresh gets a number; answers that belong to an older one are dropped.
     property int generation: 0
@@ -47,7 +47,8 @@ AppWindow {
             if (gen >= 0 && gen !== root.generation) return;
             if (ok) onDone(value); else onFail(value);
         }
-        timer.triggered.connect(function() { xhr.abort(); finish(false, "nem válaszolt időben"); });
+        // No xhr.abort(): it can crash this Qt; finish() drops a late answer instead.
+        timer.triggered.connect(function() { finish(false, "nem válaszolt időben"); });
         xhr.onreadystatechange = function() {
             if (xhr.readyState !== XMLHttpRequest.DONE) return;
             if (xhr.status === 200) finish(true, xhr.responseText);
@@ -145,7 +146,7 @@ AppWindow {
     }
 
     onSourceChanged: reload()
-    Component.onCompleted: { reload(); refresh(); }
+    Component.onCompleted: { updated = Store.getMeta("updated"); reload(); refresh(); }
     // Fresh news while the app stays open.
     Timer { interval: 30 * 60 * 1000; repeat: true; running: true; onTriggered: root.refresh() }
 

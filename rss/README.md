@@ -4,7 +4,7 @@ AppLoad app, ami a Telex és a 444 RSS-feedjét mutatja, olvasható cikknézette
 
 - A tablet maga tölti le a feedeket. Szerver nem kell hozzá.
 - A cikkek szövegét is letölti: a 444-ét a feedből, a Telexét a cikkoldalról (`app/ui/feeds.js`).
-- Mindent helyi SQLite-ba ment (QML LocalStorage, `app/ui/store.js`), 14 napig. Wifi nélkül is olvasható.
+- Mindent a tabletre ment (a közös `design/ui/Cache.js`-sel, `app/ui/store.js`), 14 napig. Wifi nélkül is olvasható.
 - Nyitáskor, a Frissítés gombra és nyitva hagyva félóránként frissít.
 
 ## Build és telepítés

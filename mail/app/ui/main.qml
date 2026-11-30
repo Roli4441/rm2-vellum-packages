@@ -20,7 +20,7 @@ AppWindow {
             status = "Hiba: hiányzik a szerver címe, a build.py-t a címmel kell futtatni";
             return;
         }
-        if (pending) pending.abort();
+        // No abort() of the old request: it can crash this Qt. Its answer is ignored instead.
         var xhr = new XMLHttpRequest();
         pending = xhr;
         xhr.onreadystatechange = function() {
@@ -44,9 +44,7 @@ AppWindow {
         interval: 45000
         onTriggered: {
             if (!root.pending) return;
-            var xhr = root.pending;
             root.pending = null;
-            xhr.abort();
             root.fail("a szerver nem válaszolt időben");
         }
     }

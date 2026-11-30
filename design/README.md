@@ -33,7 +33,7 @@ Az e-ink miatt minden mozgó pixel szellemképet hagy, ezért a szabályok a nyu
 | `Label.qml` | szöveg Outfit betűvel, alapból 32 px |
 | `InkStroke.qml` | a fejléc tintacsíkja |
 | `Keyboard.qml` | saját billentyűzet (Tinta belépés, Claude) |
-| `Cache.js` | az utoljára letöltött adat mentése a tabletre: `Cache.save("app/kulcs", adat)`, `Cache.load(...)` |
+| `Cache.js` | az utoljára letöltött adat mentése a tabletre: `Cache.save("app/kulcs", adat)`, `Cache.load(...)`. Egy ini fájl (`~/.local/share/rm2-apps/cache.ini`, QtCore Settings), amit az `AppWindow` köt be. LocalStorage nem jó: a tablet Qt-jában nincs SQLite. |
 
 ## Használat
 
