@@ -8,7 +8,8 @@ CHROOT=${CHROMIUM_CHROOT:-/home/root/.local/share/chromium-root}
 APPDIR=$(cd "$(dirname "$0")" && pwd)
 DISPLAY_NUM=7
 PORT=$((5900 + DISPLAY_NUM))
-URL=${1:-${CHROMIUM_START_URL:-https://duckduckgo.com/html/}}
+# URL nélkül az új lap nyílik, a Google-kereső alatti gyorslinkekkel.
+URL=${1:-${CHROMIUM_START_URL:-}}
 LOG=/tmp/chromium-rm.log
 
 if [ ! -x "$CHROOT/usr/bin/chromium" ]; then
@@ -84,7 +85,7 @@ as_browser env DISPLAY=":$DISPLAY_NUM" \
 	--disable-component-update \
 	--disable-features=Translate,MediaRouter,OptimizationHints,BackForwardCache,AutofillServerCommunication \
 	--js-flags=--max-old-space-size=256 \
-	"$URL" >>"$LOG" 2>&1 &
+	${URL:+"$URL"} >>"$LOG" 2>&1 &
 
 # Saját képernyő-billentyűzet az X-en belül. Az AppLoad billentyűzetét a
 # vnsee rossz keysymekre fordítja (mindig nagybetű, nincsenek jelek).

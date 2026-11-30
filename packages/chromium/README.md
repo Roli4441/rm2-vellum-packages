@@ -31,7 +31,10 @@ A csomag `postinstall` lépése telepíti bele a Chromiumot, a sandboxot, az
 Xvnc-t és a billentyűzethez kellő csomagokat, majd létrehozza a `browser`
 felhasználót. Kb. 1,2 GB helyet foglal a `/home`-on.
 
-Ha kell, a kezdőoldal is megadható: `CHROMIUM_START_URL` környezeti változó
+Indításkor az új lap nyílik. A Google-kereső alatti nagy csempéket (Gmail, Kréta,
+Moodle, eTitán, Admin, Discord) a `shortcuts.py` írja a profilba, de csak ha még
+nincsenek saját csempék. Újat az új lapon a „+ Add shortcut” csempével lehet
+felvenni. Ha kell, kezdőoldal is megadható: `CHROMIUM_START_URL` környezeti változó
 a manifestben, vagy első argumentum a `launch.sh`-nak.
 
 Napló: `/tmp/chromium-rm.log`.

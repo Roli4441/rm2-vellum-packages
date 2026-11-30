@@ -20,6 +20,7 @@ source="
 launch.sh
 external.manifest.json
 osk.py
+shortcuts.py
 extensions-policy.json
 icon.png
 Outfit-Regular.ttf
@@ -35,6 +36,7 @@ package() {
 	# A billentyűzet, a szabályzat és a betűtípus a chrootba kerül,
 	# ezt a postinstall másolja.
 	install -Dm755 "$srcdir"/osk.py "$appdir"/osk.py
+	install -Dm755 "$srcdir"/shortcuts.py "$appdir"/shortcuts.py
 	install -Dm644 "$srcdir"/extensions-policy.json "$appdir"/extensions-policy.json
 	# Ikon a közös design/icons készletből.
 	install -Dm644 "$srcdir"/icon.png "$appdir"/icon.png
@@ -71,6 +73,11 @@ postinstall() {
 	cp "$appdir"/extensions-policy.json "$chroot"/etc/chromium/policies/managed/rm-chromium.json
 	cp "$appdir"/fonts/*.ttf "$chroot"/usr/local/share/fonts/
 	chroot "$chroot" fc-cache -f >/dev/null 2>&1
+	# Gyorslinkek az új lapra (a meglévő, saját csempéket nem írja felül).
+	cp "$appdir"/shortcuts.py "$chroot"/tmp/rm-shortcuts.py
+	chroot "$chroot" setpriv --reuid=browser --regid=browser --init-groups \
+		python3 /tmp/rm-shortcuts.py /home/browser/.config/rm-chromium/Default/Preferences
+	rm -f "$chroot"/tmp/rm-shortcuts.py
 	echo ""
 	echo "Chromium installed! Refresh AppLoad to see it in the launcher."
 }
@@ -85,9 +92,10 @@ postdeinstall() {
 }
 
 sha512sums="
-54b6881323f5a32036af92b5aa3547f92226004975ba04950b6cf9ba3cdf52e877a9dfa8623a7535b83b6905772b8881a4625377d9ac5c323040022aa7109a33  launch.sh
+c63dc572bb390d795ce431fd5d30788d3e0d0acb72f9497930e5d9d4c3731424fd69b24789aadc23cf13a16407337bd955e473a28f873e57ab526fd06fa7cb29  launch.sh
 1c6fa9006ef4cd035392b71f50420315924d523c4b1d83a65aecc46952607933c0bb75511774c88be47e2d0086af0869e7318009f9e59240b77c822a97ff804c  external.manifest.json
 99053f21dce776adedaccd4fe008f54956ed4c4859d0629643ebc730079307cfa4fbd9e2889913c249a8d68b3ab658ae372cbba6a9bb74f3c0a20f97320522f9  osk.py
+83a5bd941bf9e677649ed2281ab2b03ca2a6fff3187d93e57850cfa0a233946b8c81120571ee4e4617ea64a8d46bce7beeb8dafc4dd81ed317c630ce9e9bef29  shortcuts.py
 362b94413bb02de19f44915a2c11c30960df5363a5f53aa58e46ed91057fefcf7a58afea3f1af8bfd11ed14b46ed8ec13797738457c09c6a5ecaed89a572700f  extensions-policy.json
 1903b109bdbee0e8f7f51b904e31d37a68aa03211f79ef20e48ae519c84078f77319d3527acef3f77d47253878fa566f526b7f01d7e3a1727b5c144519f296ac  icon.png
 fcb03544fbe9dcf239fc758f8bb508a503e1d5d6885b730f1afc8cd03a88e4b96a8952d31abc6efffed045f80c095c83e5786068832c1763149e3b8e7856f631  Outfit-Regular.ttf
