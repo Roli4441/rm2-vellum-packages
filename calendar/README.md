@@ -17,12 +17,23 @@ sh install.sh
 
 ## Configure
 
-Edit `/home/root/.config/remarkable-calendar.conf` and set your ICS URL:
+Edit `/home/root/.config/remarkable-calendar.conf` (keep it `chmod 600`).
+
+CalDAV (Nextcloud) shows every event calendar of the account, including
+shared calendars and webcal subscriptions. Recurring events are expanded
+by the server.
 
 ```ini
 [calendar]
-ics_url = https://calendar.google.com/calendar/ical/YOUR_ID/basic.ics
+caldav_url = https://cloud.example.com/remote.php/dav/calendars/USER/
+caldav_user = USER
+caldav_password = APP_PASSWORD
 ```
+
+Use a Nextcloud app password (Settings > Security > Devices & sessions),
+not your login password, and never commit it.
+
+Alternatively (or additionally) set a plain ICS feed with `ics_url`.
 
 ## Test
 

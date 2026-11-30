@@ -3,11 +3,14 @@
 remarkable-calendar: ICS calendar suspend screen for reMarkable 2.
 Pure Python 3 — zero external dependencies.
 
-Generates a 1404x1872 grayscale PNG from an ICS feed and saves it
-as the device's suspended.png sleep screen.
+Generates a 1404x1872 grayscale PNG from a CalDAV server (e.g. Nextcloud,
+every calendar of the account) and/or an ICS feed and saves it as the
+device's suspended.png sleep screen.
 """
 
+import base64
 import configparser
+import json
 import ctypes
 import ctypes.util
 import datetime
@@ -16,7 +19,9 @@ import re
 import ssl
 import struct
 import sys
+import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 import zlib
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -679,6 +684,89 @@ def fetch_ics(url, timeout=30):
         return resp.read().decode("utf-8", errors="replace")
 
 
+# ═══════════════════════════════════════════════════════════════════════
+# CalDAV (Nextcloud): every calendar of the account
+# ═══════════════════════════════════════════════════════════════════════
+
+_NS = {"d": "DAV:", "c": "urn:ietf:params:xml:ns:caldav",
+       "cs": "http://calendarserver.org/ns/"}
+
+_PROPFIND = b"""<?xml version="1.0" encoding="utf-8"?>
+<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"
+            xmlns:cs="http://calendarserver.org/ns/">
+  <d:prop><d:displayname/><d:resourcetype/>
+    <c:supported-calendar-component-set/><cs:source/></d:prop>
+</d:propfind>"""
+
+# The server expands recurring events itself (RRULE, EXDATE, moved
+# occurrences); the occurrences come back in UTC.
+_REPORT = """<?xml version="1.0" encoding="utf-8"?>
+<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+  <d:prop><c:calendar-data><c:expand start="{s}" end="{e}"/></c:calendar-data></d:prop>
+  <c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT">
+    <c:time-range start="{s}" end="{e}"/>
+  </c:comp-filter></c:comp-filter></c:filter>
+</c:calendar-query>"""
+
+
+def _dav(url, method, auth, body, depth, timeout=30):
+    req = urllib.request.Request(url, data=body, method=method, headers={
+        "Authorization": "Basic " + auth,
+        "Depth": depth,
+        "Content-Type": "application/xml; charset=utf-8",
+        "User-Agent": "remarkable-calendar/1.0",
+    })
+    with urllib.request.urlopen(req, timeout=timeout,
+                                context=ssl.create_default_context()) as resp:
+        return ET.fromstring(resp.read())
+
+
+def fetch_caldav(home_url, user, password, start_date, end_date):
+    """Return the ICS text of every event calendar under home_url
+    (e.g. https://cloud/remote.php/dav/calendars/<user>/) between the dates.
+    Subscribed (webcal) calendars are fetched from their source URL."""
+    auth = base64.b64encode((user + ":" + password).encode()).decode()
+    home_url = home_url.rstrip("/") + "/"
+    s = start_date.strftime("%Y%m%dT000000Z")
+    # One extra day so that late-evening local events still fall in range.
+    e = (end_date + datetime.timedelta(days=2)).strftime("%Y%m%dT000000Z")
+    report = _REPORT.format(s=s, e=e).encode()
+
+    texts = []
+    for resp in _dav(home_url, "PROPFIND", auth, _PROPFIND, "1").findall("d:response", _NS):
+        href = resp.findtext("d:href", "", _NS)
+        prop = resp.find("d:propstat/d:prop", _NS)
+        if prop is None:
+            continue
+        name = prop.findtext("d:displayname", "", _NS) or href
+        rtype = prop.find("d:resourcetype", _NS)
+        url = urllib.parse.urljoin(home_url, href)
+        try:
+            if rtype is not None and rtype.find("cs:subscribed", _NS) is not None:
+                src = prop.findtext("cs:source/d:href", "", _NS)
+                if src:
+                    texts.append(fetch_ics(src.replace("webcal://", "https://", 1)))
+                    print("  calendar: " + name + " (subscription)")
+                continue
+            if rtype is None or rtype.find("c:calendar", _NS) is None:
+                continue
+            comps = prop.find("c:supported-calendar-component-set", _NS)
+            if comps is not None and len(comps) and not any(
+                    c.get("name") == "VEVENT" for c in comps):
+                continue  # task lists etc.
+            n = 0
+            for cd in _dav(url, "REPORT", auth, report, "1").iter(
+                    "{urn:ietf:params:xml:ns:caldav}calendar-data"):
+                if cd.text:
+                    texts.append(cd.text)
+                    n += 1
+            print("  calendar: {} ({} events)".format(name, n))
+        except Exception as ex:
+            # One broken calendar must not blank the whole screen.
+            print("  calendar: {} failed: {}".format(name, ex), file=sys.stderr)
+    return "\n".join(texts)
+
+
 def _unfold(text):
     return re.sub(r"\r?\n[ \t]", "", text)
 
@@ -686,9 +774,14 @@ def _unfold(text):
 def _parse_dt(value):
     if ":" in value:
         value = value.rsplit(":", 1)[-1]
-    value = value.strip().rstrip("Z")
+    value = value.strip()
+    utc = value.endswith("Z")
+    value = value.rstrip("Z")
     if "T" in value:
-        return datetime.datetime.strptime(value, "%Y%m%dT%H%M%S")
+        dt = datetime.datetime.strptime(value, "%Y%m%dT%H%M%S")
+        if utc:  # convert to the device's local time (naive)
+            dt = dt.replace(tzinfo=datetime.timezone.utc).astimezone().replace(tzinfo=None)
+        return dt
     if len(value) >= 8:
         return datetime.date(int(value[:4]), int(value[4:6]), int(value[6:8]))
     return None
@@ -1214,6 +1307,9 @@ def load_config(path):
     cp = configparser.ConfigParser()
     cp.read_dict({"calendar": {
         "ics_url": "",
+        "caldav_url": "",
+        "caldav_user": "",
+        "caldav_password": "",
         "output": DEFAULT_OUTPUT,
         "days": str(DAYS_TO_SHOW),
         "restart_xochitl": "false",
@@ -1250,19 +1346,34 @@ def main():
     w_lat = float(cfg.get("weather_lat", str(WEATHER_LAT)))
     w_lon = float(cfg.get("weather_lon", str(WEATHER_LON)))
 
-    if not ics_url:
-        print("Error: no ICS URL. Set ics_url in " + args.config + " or use --url", file=sys.stderr)
+    caldav_url = cfg.get("caldav_url", "")
+    caldav_user = cfg.get("caldav_user", "")
+    caldav_password = cfg.get("caldav_password", "")
+
+    if not ics_url and not caldav_url:
+        print("Error: no calendar source. Set caldav_url (+ caldav_user, caldav_password) "
+              "or ics_url in " + args.config + ", or use --url", file=sys.stderr)
+        sys.exit(1)
+    if caldav_url and not (caldav_user and caldav_password):
+        print("Error: caldav_url needs caldav_user and caldav_password", file=sys.stderr)
         sys.exit(1)
 
     today = datetime.date.today()
     end = today + datetime.timedelta(days=days - 1)
 
-    print("Fetching: " + ics_url)
+    # A failed fetch exits without rendering, so the last good screen stays.
+    texts = []
     try:
-        ics = fetch_ics(ics_url)
+        if caldav_url:
+            print("Fetching CalDAV: " + caldav_url)
+            texts.append(fetch_caldav(caldav_url, caldav_user, caldav_password, today, end))
+        if ics_url:
+            print("Fetching: " + ics_url)
+            texts.append(fetch_ics(ics_url))
     except Exception as e:
         print("Fetch error: " + str(e), file=sys.stderr)
         sys.exit(1)
+    ics = "\n".join(texts)
 
     print("Parsing events {} to {}...".format(today, end))
     events = parse_ics(ics, today, end)
