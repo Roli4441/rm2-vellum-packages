@@ -23,12 +23,12 @@ mountpoint -q "$CHROOT/dev/shm" || mount -t tmpfs -o size=64m,mode=1777 tmpfs "$
 cp /etc/resolv.conf "$CHROOT/etc/resolv.conf" 2>/dev/null
 
 # A chrootban futó, ehhez az apphoz tartozó folyamatok PID-jei
-# (a Chromium összes folyamata és a saját Xvnc kijelzőnk).
+# (a Chromium összes folyamata, a saját Xvnc kijelzőnk és a billentyűzet).
 our_pids() {
 	for p in /proc/[0-9]*; do
 		[ "$(readlink "$p/root")" = "$CHROOT" ] || continue
 		case "$(tr '\0' ' ' <"$p/cmdline" 2>/dev/null)" in
-		/usr/lib/chromium/* | "Xtigervnc :$DISPLAY_NUM "*) echo "${p#/proc/}" ;;
+		/usr/lib/chromium/* | "Xtigervnc :$DISPLAY_NUM "* | "python3 /usr/local/bin/rm-osk"*) echo "${p#/proc/}" ;;
 		esac
 	done
 }
@@ -85,6 +85,10 @@ as_browser env DISPLAY=":$DISPLAY_NUM" \
 	--disable-features=Translate,MediaRouter,OptimizationHints,BackForwardCache,AutofillServerCommunication \
 	--js-flags=--max-old-space-size=256 \
 	"$URL" >>"$LOG" 2>&1 &
+
+# Saját képernyő-billentyűzet az X-en belül. Az AppLoad billentyűzetét a
+# vnsee rossz keysymekre fordítja (mindig nagybetű, nincsenek jelek).
+as_browser env DISPLAY=":$DISPLAY_NUM" python3 /usr/local/bin/rm-osk >>"$LOG" 2>&1 &
 
 # Megvárjuk, hogy a VNC port éljen, aztán a vnsee rajzol.
 sleep 2

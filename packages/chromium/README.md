@@ -23,6 +23,18 @@ a manifestben, vagy első argumentum a `launch.sh`-nak.
 
 Napló: `/tmp/chromium-rm.log`.
 
+## Billentyűzet
+
+Az AppLoad billentyűzetét a vnsee rossz kódokra fordítja (minden nagybetű, jelek
+nincsenek), ezért az app saját billentyűzetet hoz (`osk.py`, a chrootban
+`/usr/local/bin/rm-osk`). Az X-en belül fut, magyar QWERTZ kiosztással, külön
+jelpanellel (`?123`: jelek, nyilak, Esc, Tab). Összecsukva csak egy kis
+„⌨ írás” fül látszik a jobb alsó sarokban; kinyitva a Chromium ablaka összemegy,
+hogy ne takarjon ki semmit. Shift egyszer: egy nagybetű, kétszer: nagybetűs zár.
+
+A leütéseket az `xdotool` küldi XTesttel, az X kiosztása `setxkbmap hu`, így
+az ékezetes nagybetűk is helyesek. Tesztelve a tableten: `ÁrvízŐŰÉÓyz !#{€@\|~^`"<§°„…`.
+
 ## Korlátok
 
 - Nincs GPU-gyorsítás, a görgetés és az animációk lassúak (e-inken amúgy sem jók).

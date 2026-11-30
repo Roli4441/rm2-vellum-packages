@@ -5,7 +5,7 @@
 
 maintainer="Roli4441 <roli4441@users.noreply.github.com>"
 pkgname=chromium-chroot
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 upstream_author="Debian Chromium Team"
 category="apps"
@@ -19,6 +19,10 @@ options="!check !fhs !strip !tracedeps"
 source="
 launch.sh
 external.manifest.json
+osk.py
+Outfit-Regular.ttf
+Outfit-SemiBold.ttf
+OFL.txt
 "
 
 package() {
@@ -26,6 +30,11 @@ package() {
 	install -d "$appdir"
 	install -Dm755 "$srcdir"/launch.sh "$appdir"/launch.sh
 	install -Dm644 "$srcdir"/external.manifest.json "$appdir"/external.manifest.json
+	# A billentyűzet és a betűtípus a chrootba kerül, ezt a postinstall másolja.
+	install -Dm755 "$srcdir"/osk.py "$appdir"/osk.py
+	install -Dm644 "$srcdir"/Outfit-Regular.ttf "$appdir"/fonts/Outfit-Regular.ttf
+	install -Dm644 "$srcdir"/Outfit-SemiBold.ttf "$appdir"/fonts/Outfit-SemiBold.ttf
+	install -Dm644 "$srcdir"/OFL.txt 		"$pkgdir"/home/root/.vellum/licenses/$pkgname/OFL-Outfit.txt
 }
 
 postinstall() {
@@ -45,21 +54,29 @@ postinstall() {
 	chroot "$chroot" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin \
 		DEBIAN_FRONTEND=noninteractive /bin/sh -c \
 		"apt-get update -qq && apt-get install -y --no-install-recommends \
-		chromium chromium-sandbox fonts-dejavu-core tigervnc-standalone-server &&
+		chromium chromium-sandbox fonts-dejavu-core tigervnc-standalone-server \n		python3-tk xdotool x11-xkb-utils &&
 		(id browser >/dev/null 2>&1 || useradd -m -s /usr/sbin/nologin browser)"
+	install -Dm755 "$appdir"/osk.py "$chroot"/usr/local/bin/rm-osk
+	install -d "$chroot"/usr/local/share/fonts
+	cp "$appdir"/fonts/*.ttf "$chroot"/usr/local/share/fonts/
+	chroot "$chroot" fc-cache -f >/dev/null 2>&1
 	cp "$chroot"/usr/share/icons/hicolor/128x128/apps/chromium.png "$appdir"/icon.png 2>/dev/null
 	echo ""
 	echo "Chromium installed! Refresh AppLoad to see it in the launcher."
 }
 
 postdeinstall() {
-	rm -f /home/root/xovi/exthome/appload/chromium/icon.png
+	rm -f /home/root/xovi/exthome/appload/chromium/icon.png 		/home/root/.local/share/debian/usr/local/bin/rm-osk
 	if [ "$VELLUM_PURGE" = "1" ]; then
 		rm -rf /home/root/.local/share/debian/home/browser/.config/rm-chromium
 	fi
 }
 
 sha512sums="
-dddc153b89fbc8df56ac24ff6780f21f5a3eaa7122138eb9943930862d58044ecc081e404c4db70e0faee96a783d07ea830d37a71a5b9eee91287da557bf435b  launch.sh
-2d7f203ca6cb0f8de309aa29e60d2b737a3b3bdbf653c7dc2a1bbe1f167c8b298e199be1b00ca4f76e38d5c64209b264637af6dc6f54b6553058c11181927a66  external.manifest.json
+85a29cd84bc2bf76200c1b8c95d5e35e95426a275a8db9e987f7fb77ede18da8f9fc62cb068b0d933e62e486b403e2ed5b78a515567407c65cb1f0670dc3c394  launch.sh
+1c6fa9006ef4cd035392b71f50420315924d523c4b1d83a65aecc46952607933c0bb75511774c88be47e2d0086af0869e7318009f9e59240b77c822a97ff804c  external.manifest.json
+99053f21dce776adedaccd4fe008f54956ed4c4859d0629643ebc730079307cfa4fbd9e2889913c249a8d68b3ab658ae372cbba6a9bb74f3c0a20f97320522f9  osk.py
+fcb03544fbe9dcf239fc758f8bb508a503e1d5d6885b730f1afc8cd03a88e4b96a8952d31abc6efffed045f80c095c83e5786068832c1763149e3b8e7856f631  Outfit-Regular.ttf
+8f3842c814555827db0da11f4f3738bc6d1673df834b74a701204d190cb99b99b794c122aea00cb096a2da080bd20f02a932fc58a268ad8081debd5821d8a706  Outfit-SemiBold.ttf
+b11a9cc31c273f427a3d0912aeb10e127fc7ff9325558812d0737b9b06660785be9c766cffda6fbe7fd934b3f939234d0124dac23182885ecd6bcb01f9f65da9  OFL.txt
 "

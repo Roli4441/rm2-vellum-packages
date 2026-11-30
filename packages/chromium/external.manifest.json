@@ -1,7 +1,7 @@
 {
   "name": "Chromium",
   "application": "launch.sh",
-  "supportsVirtualKeyboard": true,
+  "supportsVirtualKeyboard": false,
   "qtfb": true,
   "environment": {
     "VNSEE_WAVEFORM_MODE": "STANDARD",
