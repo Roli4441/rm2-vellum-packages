@@ -4,7 +4,7 @@
 # Ha a vnsee kilép (az app bezárása), a Chromium és az Xvnc is leáll,
 # hogy a memória felszabaduljon.
 
-CHROOT=${CHROMIUM_CHROOT:-/home/root/.local/share/debian}
+CHROOT=${CHROMIUM_CHROOT:-/home/root/.local/share/chromium-root}
 APPDIR=$(cd "$(dirname "$0")" && pwd)
 DISPLAY_NUM=7
 PORT=$((5900 + DISPLAY_NUM))
@@ -81,7 +81,7 @@ as_browser env DISPLAY=":$DISPLAY_NUM" \
 	--enable-low-end-device-mode --renderer-process-limit=2 \
 	--disable-smooth-scrolling --force-prefers-reduced-motion \
 	--hide-crash-restore-bubble --disable-session-crashed-bubble \
-	--disable-background-networking --disable-component-update \
+	--disable-component-update \
 	--disable-features=Translate,MediaRouter,OptimizationHints,BackForwardCache,AutofillServerCommunication \
 	--js-flags=--max-old-space-size=256 \
 	"$URL" >>"$LOG" 2>&1 &
