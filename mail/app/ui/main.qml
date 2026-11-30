@@ -14,24 +14,52 @@ Rectangle {
     property var current: null
     property string status: ""
 
+    property var pending: null
+
     function request(path, onDone) {
+        if (feedUrl.indexOf("https://") !== 0) {
+            status = "Hiba: hiányzik a szerver címe, a build.py-t a címmel kell futtatni";
+            return;
+        }
+        if (pending) pending.abort();
         var xhr = new XMLHttpRequest();
+        pending = xhr;
         xhr.onreadystatechange = function() {
-            if (xhr.readyState !== XMLHttpRequest.DONE) return;
+            if (xhr.readyState !== XMLHttpRequest.DONE || pending !== xhr) return;
+            pending = null;
+            timeout.stop();
             var data = null;
             try { data = JSON.parse(xhr.responseText); } catch (e) {}
             if (xhr.status === 200 && data) onDone(data);
+            else if (xhr.status === 0) root.status = "Hiba: nem érhető el a szerver (nincs wifi, vagy HTTPS-hiba)";
             else root.status = "Hiba: " + (data && data.error ? data.error : ("HTTP " + xhr.status));
         };
         xhr.open("GET", feedUrl + path);
         xhr.send();
+        timeout.restart();
+    }
+
+    // XMLHttpRequest has no timeout of its own here; a hung request would leave "Frissítés…" forever.
+    Timer {
+        id: timeout
+        interval: 45000
+        onTriggered: {
+            if (!root.pending) return;
+            var xhr = root.pending;
+            root.pending = null;
+            xhr.abort();
+            root.status = "Hiba: a szerver nem válaszolt időben";
+        }
     }
 
     function refresh() {
         status = "Frissítés…";
         request("/inbox", function(d) {
-            messages = d.messages;
-            status = d.errors.length ? d.errors.join("\n") : ("Frissítve " + Qt.formatTime(new Date(), "HH:mm"));
+            messages = d.messages || [];
+            var errors = d.errors || [];
+            if (errors.length) status = errors.join("\n");
+            else if (!messages.length) status = "Nincs levél a beérkezettek között";
+            else status = "Frissítve " + Qt.formatTime(new Date(), "HH:mm");
         });
     }
 
@@ -41,6 +69,7 @@ Rectangle {
     }
 
     function shortDate(ts) {
+        if (!ts) return "";
         var d = new Date(ts * 1000), now = new Date();
         return d.toDateString() === now.toDateString() ? Qt.formatTime(d, "HH:mm") : Qt.formatDate(d, "MM.dd.");
     }
@@ -136,7 +165,7 @@ Rectangle {
             Text { width: parent.width; text: root.current ? root.current.date + " · " + root.current.accountName : ""; font.pixelSize: 24; color: "#555"; wrapMode: Text.Wrap }
             Text {
                 width: parent.width
-                visible: root.current && root.current.attachments.length > 0
+                visible: !!(root.current && root.current.attachments && root.current.attachments.length > 0)
                 text: root.current ? "Mellékletek: " + root.current.attachments.join(", ") : ""
                 font.pixelSize: 24; wrapMode: Text.Wrap
             }
