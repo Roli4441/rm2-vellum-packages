@@ -47,7 +47,14 @@ Alternatively (or additionally) set a plain ICS feed with `ics_url`.
 systemctl enable --now remarkable-calendar.timer
 ```
 
-Updates daily at 4 AM and 2 minutes after boot.
+Updates every hour while the tablet is awake (a run missed during sleep
+happens right after wake-up) and 2 minutes after boot. It runs at low
+priority so it does not slow down the UI.
+
+If the calendar server can't be reached, the last fetched events
+(`/home/root/.cache/remarkable-calendar/events.ics`) are drawn again with
+the current date and weather, and the footer says "offline". The PNG is
+written atomically, so the sleep screen is never half-written.
 
 ## Check status
 

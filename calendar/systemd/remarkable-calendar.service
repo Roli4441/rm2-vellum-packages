@@ -6,5 +6,9 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 ExecStart=/home/root/.python/bin/python3 /home/root/remarkable-calendar/remarkable-calendar.py
+# Background job: never slow down the UI.
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=5min
 StandardOutput=journal
 StandardError=journal
