@@ -45,7 +45,7 @@ postinstall() {
 	chroot "$chroot" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin \
 		DEBIAN_FRONTEND=noninteractive /bin/sh -c \
 		"apt-get update -qq && apt-get install -y --no-install-recommends \
-		chromium fonts-dejavu-core tigervnc-standalone-server"
+		chromium chromium-sandbox fonts-dejavu-core tigervnc-standalone-server && \n		(id browser >/dev/null 2>&1 || useradd -m -s /usr/sbin/nologin browser)"
 	cp "$chroot"/usr/share/icons/hicolor/128x128/apps/chromium.png "$appdir"/icon.png 2>/dev/null
 	echo ""
 	echo "Chromium installed! Refresh AppLoad to see it in the launcher."
@@ -54,11 +54,11 @@ postinstall() {
 postdeinstall() {
 	rm -f /home/root/xovi/exthome/appload/chromium/icon.png
 	if [ "$VELLUM_PURGE" = "1" ]; then
-		rm -rf /home/root/.local/share/debian/root/.config/rm-chromium
+		rm -rf /home/root/.local/share/debian/home/browser/.config/rm-chromium
 	fi
 }
 
 sha512sums="
-38c03e3480fd256397f68c0b73ac213d9ac9ad3e3b6a77325cda4e7578e0b1e651c3e2daade21fbbca508d4b751890c2004cfbddd3f69175c906b7624cd5d69f  launch.sh
+dddc153b89fbc8df56ac24ff6780f21f5a3eaa7122138eb9943930862d58044ecc081e404c4db70e0faee96a783d07ea830d37a71a5b9eee91287da557bf435b  launch.sh
 2d7f203ca6cb0f8de309aa29e60d2b737a3b3bdbf653c7dc2a1bbe1f167c8b298e199be1b00ca4f76e38d5c64209b264637af6dc6f54b6553058c11181927a66  external.manifest.json
 "

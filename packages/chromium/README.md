@@ -26,5 +26,6 @@ Napló: `/tmp/chromium-rm.log`.
 ## Korlátok
 
 - Nincs GPU-gyorsítás, a görgetés és az animációk lassúak (e-inken amúgy sem jók).
-- A `--no-sandbox` kapcsoló kell, mert a chrootban rootként fut.
+- A böngésző a chroot `browser` felhasználójaként, a setuid `chrome-sandbox`szal fut (chrootban user namespace nem használható).
+- A Debian 11 Chromium 120 már nem kap biztonsági frissítést; érdemes a chrootot Debian 12-re emelni.
 - A 3.29-es firmware-ben nincs QtWebEngine, ezért nem natív Qt-alkalmazás.

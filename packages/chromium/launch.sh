@@ -19,7 +19,7 @@ fi
 for m in proc sys dev dev/pts; do
 	mountpoint -q "$CHROOT/$m" || mount --bind "/$m" "$CHROOT/$m"
 done
-mountpoint -q "$CHROOT/dev/shm" || mount -t tmpfs -o size=64m tmpfs "$CHROOT/dev/shm"
+mountpoint -q "$CHROOT/dev/shm" || mount -t tmpfs -o size=64m,mode=1777 tmpfs "$CHROOT/dev/shm"
 cp /etc/resolv.conf "$CHROOT/etc/resolv.conf" 2>/dev/null
 
 # A chrootban futó, ehhez az apphoz tartozó folyamatok PID-jei
@@ -49,11 +49,17 @@ trap 'cleanup; exit' INT TERM
 trap cleanup EXIT
 cleanup
 
+# A böngésző és az Xvnc a chroot "browser" felhasználójaként fut, a Chromium
+# a setuid chrome-sandboxszal (chrootban user namespace nem használható).
+as_browser() {
+	chroot "$CHROOT" /usr/bin/env -i HOME=/home/browser PATH=/usr/bin:/bin \
+		setpriv --reuid=browser --regid=browser --init-groups "$@"
+}
+
 # Ha elfogy a RAM, a kernel a böngészőt lője le, ne az xochitlt.
 echo 1000 > /proc/self/oom_score_adj
 
-chroot "$CHROOT" /usr/bin/env -i HOME=/root PATH=/usr/bin:/bin \
-	Xtigervnc ":$DISPLAY_NUM" -geometry 1404x1872 -depth 16 \
+as_browser Xtigervnc ":$DISPLAY_NUM" -geometry 1404x1872 -depth 16 \
 	-SecurityTypes None -localhost -rfbport "$PORT" -AlwaysShared \
 	-AcceptSetDesktopSize=0 >"$LOG" 2>&1 &
 
@@ -65,11 +71,10 @@ done
 
 # Ablakkezelő nincs, ezért az ablakméretet kézzel adjuk meg. DIP-ben van,
 # vagyis a 1404x1872 képpontos kijelző osztva a 1.6-os nagyítással.
-chroot "$CHROOT" /usr/bin/env -i HOME=/root PATH=/usr/bin:/bin \
-	DISPLAY=":$DISPLAY_NUM" \
+as_browser env DISPLAY=":$DISPLAY_NUM" \
 	chromium --class=rm-chromium --lang=hu \
-	--user-data-dir=/root/.config/rm-chromium \
-	--no-sandbox --test-type --disable-gpu --disable-dev-shm-usage \
+	--user-data-dir=/home/browser/.config/rm-chromium \
+	--disable-gpu --disable-dev-shm-usage \
 	--no-first-run --no-default-browser-check --password-store=basic \
 	--window-position=0,0 --window-size=877,1170 \
 	--force-device-scale-factor=1.6 --touch-events=enabled \
