@@ -4,7 +4,7 @@ reMarkable 2-re írt saját programok, mindegyik a saját mappájában.
 
 | Mappa | Mi ez |
 |---|---|
-| `packages/` | Vellum csomagok (gmail-reader, netsurf, puzzles) |
+| `packages/` | Vellum csomagok (chromium-chroot, gmail-reader, netsurf, puzzles) |
 | `claude/` | Claude-kliens AppLoad-appként, claude.ai-fiókkal |
 | `tinta/` | KRÉTA-kliens (órarend, jegyek, mulasztások) AppLoad-appként |
 | `mail/` | Gmail-olvasó: szerveroldali IMAP-szolgáltatás, Apps Script és AppLoad-app |
