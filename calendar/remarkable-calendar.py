@@ -667,6 +667,10 @@ def _draw_weather_icon(img, x, y, icon_type, size=130):
 # ICS parser
 # ═══════════════════════════════════════════════════════════════════════
 
+# Hosts whose ICS feeds write local wall-clock times with a "Z" (config).
+FAKE_UTC_HOSTS = set()
+
+
 def fetch_ics(url, timeout=30):
     ctx = ssl.create_default_context()
     try:
@@ -676,7 +680,10 @@ def fetch_ics(url, timeout=30):
         ctx = ssl._create_unverified_context()
     req = urllib.request.Request(url, headers={"User-Agent": "remarkable-calendar/1.0"})
     with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
-        return resp.read().decode("utf-8", errors="replace")
+        text = resp.read().decode("utf-8", errors="replace")
+    if urllib.parse.urlsplit(url).hostname in FAKE_UTC_HOSTS:
+        text = utc_as_local(text)
+    return text
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -760,6 +767,14 @@ def fetch_caldav(home_url, user, password, start_date, end_date):
             # One broken calendar must not blank the whole screen.
             print("  calendar: {} failed: {}".format(name, ex), file=sys.stderr)
     return "\n".join(texts)
+
+
+def utc_as_local(ics):
+    """Drop the 'Z' from event times, making them floating (local) times.
+    For feeds such as Logiscool's that write local wall-clock times with a
+    UTC marker: converting those would show every event an hour or two late."""
+    return re.sub(r"(?m)^((?:DTSTART|DTEND|RECURRENCE-ID|EXDATE)[^:\r\n]*:\d{8}T\d{6})Z",
+                  r"\1", ics)
 
 
 def _unfold(text):
@@ -1141,6 +1156,7 @@ def load_config(path):
         "caldav_url": "",
         "caldav_user": "",
         "caldav_password": "",
+        "fake_utc_hosts": "",
         "output": DEFAULT_OUTPUT,
         "days": str(DAYS_TO_SHOW),
         "restart_xochitl": "false",
@@ -1195,6 +1211,7 @@ def main():
     caldav_url = cfg.get("caldav_url", "")
     caldav_user = cfg.get("caldav_user", "")
     caldav_password = cfg.get("caldav_password", "")
+    FAKE_UTC_HOSTS.update(h.strip().lower() for h in cfg.get("fake_utc_hosts", "").split(",") if h.strip())
 
     if not ics_url and not caldav_url:
         print("Error: no calendar source. Set caldav_url (+ caldav_user, caldav_password) "
