@@ -52,8 +52,8 @@ az ékezetes nagybetűk is helyesek. Tesztelve a tableten: ``ÁrvízŐŰÉÓyz !
 
 A `extensions-policy.json` szabályzat a chrootban
 `/etc/chromium/policies/managed/rm-chromium.json` lesz. Előre telepíti a
-**Bitwarden** (jelszavak) és a **Floccus** (könyvjelzők szinkronja, pl.
-Nextcloudon át) bővítményt a Chrome Webáruházból. Mindkettő eltávolítható.
+**Bitwarden** jelszókezelőt a Chrome Webáruházból (eltávolítható). A korábban
+fent lévő Floccust `removed` módban leszedi.
 A Google-fiókos Chrome-szinkron a Debian Chromiumában nem működik.
 
 ## Korlátok
