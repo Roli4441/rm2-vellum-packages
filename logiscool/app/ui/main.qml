@@ -260,13 +260,19 @@ AppWindow {
     // The plans of the next week's classes, so they open without wifi too.
     function prefetch(events) {
         if (store.token === "") return;
-        var now = new Date(), until = new Date(Date.now() + 8 * 86400000), seen = {};
-        events.forEach(function(e) {
-            var key = e.courseTypeId + "/" + e.lesson;
-            if (!e.courseTypeId || e.lesson === null || e.end < now || e.start > until || seen[key]) return;
-            seen[key] = true;
-            fetchLesson(e.courseTypeId, e.lesson, function() {}, true);
-        });
+        var now = new Date(), until = new Date(Date.now() + 8 * 86400000);
+        var soon = events.filter(function(e) { return e.subjectId && e.lesson !== null && e.end >= now && e.start <= until; });
+        if (!soon.length) return;
+        loadCatalog(function(catalog) {
+            if (!catalog) return;
+            var seen = {};
+            soon.forEach(function(e) {
+                var id = courseTypeFor(catalog, e), key = id + "/" + e.lesson;
+                if (!id || seen[key]) return;
+                seen[key] = true;
+                fetchLesson(id, e.lesson, function() {}, true);
+            });
+        }, true);
     }
 
     // ---------- Curriculum ----------
@@ -333,20 +339,18 @@ AppWindow {
         loadLessonList(id, function(list) {
             if (status === "Órák betöltése…") status = list.length ? "" : "Ehhez a kurzushoz nincs közzétett óra.";
             pushLevel(label, list.map(function(l) {
-                return { label: l.title, sub: "", action: function() { openLesson(id, label, l.index); } };
+                return { label: l.title, sub: l.sub, action: function() { openLesson(id, label, l.index); } };
             }));
         });
     }
 
     function loadLessonList(id, done) {
         if (courseTypeId === id && lessonList.length) { done(lessonList); return; }
-        api("/course-types/" + id + "/lessons?published=true", function(list, xhr) {
-            var saved = list ? null : Cache.load("logiscool/lessons/" + id);
-            if (!list && !saved) { fail(netError(xhr, "az óralista")); return; }
-            if (list) Cache.save("logiscool/lessons/" + id, L.lessonsOf(list));
-            else failSaved(netError(xhr, "az óralista"), saved.saved);
+        getLessons(id, function(list, err, saved) {
+            if (!list) { fail(err); return; }
+            if (saved) failSaved(err, saved);
             courseTypeId = id;
-            lessonList = list ? L.lessonsOf(list) : saved.value;
+            lessonList = list;
             done(lessonList);
         });
     }
@@ -360,16 +364,34 @@ AppWindow {
         if (levels.length > 1) levels = levels.slice(0, -1);
     }
 
-    // Lesson `index` of a course type: lesson metadata, then its timesheet
-    // (the plan itself). done(plan) or done(null, error); every plan is saved.
+    // A course type's lessons (saved copy when offline): done(list) or done(null, error).
+    function getLessons(id, done, quiet) {
+        api("/course-types/" + id + "/lessons?published=true", function(list, xhr) {
+            if (list) {
+                var lessons = L.lessonsOf(list);
+                Cache.save("logiscool/lessons/" + id, lessons);
+                done(lessons);
+                return;
+            }
+            var saved = Cache.load("logiscool/lessons/" + id);
+            if (saved) done(saved.value, netError(xhr, "az óralista"), saved.saved);
+            else done(null, netError(xhr, "az óralista"));
+        }, quiet);
+    }
+
+    // Lesson `index` of a course type: its timesheet (the plan itself), named by the
+    // lesson list. done(plan) or done(null, error); every plan is saved.
     // quiet: no login page if the token is gone (background prefetch).
     function fetchLesson(id, index, done, quiet) {
-        api("/course-types/" + id + "/lessons/" + index, function(lesson, xhr) {
-            if (!lesson || !lesson.timesheet) { done(null, lesson ? "ennek az órának nincs óravázlata" : netError(xhr, "az óra")); return; }
-            api("/files/" + lesson.timesheet + "/data", function(ts, xhr2) {
-                if (!ts) { done(null, netError(xhr2, "az óravázlat")); return; }
-                var name = lesson.title || lesson.name || "";
-                var plan = { title: index + ". óra" + (name ? ": " + name : ""), sections: L.lessonSections(ts) };
+        getLessons(id, function(list, err) {
+            if (!list) { done(null, err); return; }
+            var lesson = null;
+            list.forEach(function(l) { if (l.index === index) lesson = l; });
+            if (!lesson) { done(null, "ebben a kurzusban nincs " + index + ". óra"); return; }
+            if (!lesson.timesheet) { done(null, "ennek az órának nincs óravázlata"); return; }
+            api("/files/" + lesson.timesheet + "/data", function(ts, xhr) {
+                if (!ts) { done(null, netError(xhr, "az óravázlat")); return; }
+                var plan = { title: lesson.title, sections: L.lessonSections(ts) };
                 Cache.save("logiscool/lesson/" + id + "/" + index, plan);
                 Cache.prune("logiscool/lesson/", 80);
                 done(plan);
@@ -406,6 +428,7 @@ AppWindow {
     }
 
     function stepLesson(delta) {
+        if (!lessonList.length) { loadLessonList(courseTypeId, function() { if (lessonList.length) stepLesson(delta); }); return; }
         for (var i = 0; i < lessonList.length; i++)
             if (lessonList[i].index === lessonIndex && lessonList[i + delta]) {
                 openLesson(courseTypeId, courseLabel, lessonList[i + delta].index);
@@ -413,12 +436,46 @@ AppWindow {
             }
     }
 
+    // What maps a timetable class (CRM subject) to a MyLogiscool course type:
+    // the CRM subjects and the course types. done(catalog) or done(null, error).
+    function loadCatalog(done, quiet) {
+        var saved = Cache.load("logiscool/catalog");
+        if (saved && Date.now() - saved.saved < 7 * 86400000) { done(saved.value); return; }
+        api("/crm-curricula/tree", function(tree, xhr) {
+            api("/course-types?published=true", function(types, xhr2) {
+                if (!tree || !types) {
+                    if (saved) done(saved.value);
+                    else done(null, netError(tree ? xhr2 : xhr, "a kurzuslista"));
+                    return;
+                }
+                var catalog = {
+                    subjects: (tree.subjects || []).map(function(s) { return { id: s.id, key: s.key || "", name: s.name || "" }; }),
+                    courseTypes: types.map(function(c) { return { id: c.id, name: c.name || "", internalName: c.internalName || "", version: c.version || 0 }; })
+                };
+                Cache.save("logiscool/catalog", catalog);
+                done(catalog);
+            }, quiet);
+        }, quiet);
+    }
+
+    function courseTypeFor(catalog, e) {
+        var subject = null;
+        catalog.subjects.forEach(function(s) { if (s.id === e.subjectId) subject = s; });
+        return L.matchCourseType(subject, catalog.courseTypes);
+    }
+
     // A class from the timetable straight to its lesson plan.
     function openFromTimetable(e) {
-        if (!e.courseTypeId || e.lesson === null) { status = "Ehhez az alkalomhoz nincs tananyag megadva."; return; }
-        lessonList = [];
-        courseTypeId = "";
-        openLesson(e.courseTypeId, e.title + " · " + L.prettySubject(e.subject), e.lesson);
+        if (!e.subjectId || e.lesson === null) { status = "Ehhez az alkalomhoz nincs tananyag megadva."; return; }
+        status = "Óra keresése…";
+        loadCatalog(function(catalog, err) {
+            if (!catalog) { fail(err); return; }
+            var id = courseTypeFor(catalog, e);
+            if (!id) { status = "Ehhez az órához nem találtam kurzust a Tananyagban (" + L.prettySubject(e.subject) + ")."; return; }
+            lessonList = [];
+            courseTypeId = "";
+            openLesson(id, e.title + " · " + L.prettySubject(e.subject), e.lesson);
+        });
     }
 
     function refresh() {

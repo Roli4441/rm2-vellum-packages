@@ -44,9 +44,12 @@ Window {
         ["token expires, silent re-login", function() { get(base + "/expire", function() { app.openBrowse(true); }); },
          function() { return app.view === "browse" && app.levels.length === 1 && app.status === "" && app.curricula !== null; },
          function() { check("curricula after re-login", app.levels[0].items[0].label === "Digital Intelligence", JSON.stringify(app.levels)); }],
-        ["browse down to lessons", function() { app.levels[0].items[0].action(); app.levels[1].items[0].action(); },
+        ["browse down to course types", function() { app.levels[0].items[0].action(); app.levels[1].items[0].action(); },
          function() { return app.levels.length === 3; },
-         function() { check("lesson list", app.levels[2].items.length === 3, JSON.stringify(app.levels[2])); }],
+         function() { check("course types", app.levels[2].items.length === 2 && app.levels[2].items[0].label.indexOf("112 - Digital Intelligence") === 0, JSON.stringify(app.levels[2])); }],
+        ["course type to lessons", function() { app.levels[2].items[0].action(); },
+         function() { return app.levels.length === 4; },
+         function() { check("lesson list", app.levels[3].items.length === 3 && app.levels[3].items[0].sub === "leírás", JSON.stringify(app.levels[3])); }],
         ["offline: timetable from cache", function() {
             app.icsUrl = "http://127.0.0.1:1/x.ics";
             app.env = { apiUrl: "http://127.0.0.1:1/api", oauthUrl: "http://127.0.0.1:1", clientId: "x", clientSecret: "x" };

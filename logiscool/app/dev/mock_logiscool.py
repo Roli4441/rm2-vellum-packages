@@ -27,7 +27,7 @@ def ics():
         f"DTSTART:{d:%Y%m%d}T093000Z", f"DTEND:{d:%Y%m%d}T110000Z",
         "LOCATION:Terem1",
         "DESCRIPTION:Subject: digital.intelligence.112\\nLesson: 2\\nTrainers: Teszt Tanár",
-        "X-EVENTDATA-COURSETYPE_ID:ct1", "X-EVENTDATA-TRAINERS_FULLNAME:Teszt Tanár",
+        "X-EVENTDATA-COURSETYPE_ID:crmct1", "X-EVENTDATA-SUBJECT_ID:crmsub1", "X-EVENTDATA-TRAINERS_FULLNAME:Teszt Tanár",
         "END:VEVENT", "END:VCALENDAR", ""])
 
 
@@ -85,14 +85,25 @@ class H(BaseHTTPRequestHandler):
             if not state["valid"] or q.get("access_token", [""])[0] != state["token"]:
                 return self.send(401, {"message": "Unauthorized"})
             path = u.path[4:]
+            # Like the real one for a trainer: no curricula, CRM subjects without course types.
             if path == "/crm-curricula/tree":
-                return self.send(200, {"curricula": [{"id": "c1", "name": "Digital Intelligence", "subjects": [{"id": "s1"}]}],
-                                       "subjects": [{"id": "s1", "name": "DI 112", "courseTypes": [{"id": "ct1", "name": "DI 112", "language": "hu", "locale": "HU"}]}]})
+                return self.send(200, {"curricula": [], "subjects": [
+                    {"id": "crmsub1", "key": "digital.intelligence.112", "name": "Digitális Intelligencia", "courseTypes": []},
+                    {"id": "crmsub2", "key": "digital.intelligence.111", "name": "Digitális Intelligencia", "courseTypes": []}]})
+            if path == "/curricula":
+                return self.send(200, [{"id": "c1", "name": "Digital Intelligence"}])
+            if path == "/subjects":
+                return self.send(200, [{"id": "s1", "name": "DI", "curriculum": "c1"}])
+            if path == "/course-types":
+                return self.send(200, [{"id": "ct1", "name": "112 - Digital Intelligence", "subject": "s1", "language": "en", "version": 2026.2},
+                                       {"id": "ct0", "name": "Open day for Digital Intelligence 112", "subject": "s1", "language": "en", "version": 2026.2}])
             if path == "/course-types/ct1/lessons":
-                return self.send(200, [{"id": f"l{i}", "lessonIndex": i, "name": f"Teszt óra {i}", "published": True} for i in range(1, 4)])
+                return self.send(200, [{"id": f"l{i}", "lessonIndex": i, "summary": f"Teszt óra {i}", "description": "leírás",
+                                        "timesheet": f"ts{i}", "published": True} for i in range(1, 4)])
             if path.startswith("/course-types/ct1/lessons/"):
-                i = path.rsplit("/", 1)[1]
-                return self.send(200, {"id": "l" + i, "lessonIndex": int(i), "name": f"Teszt óra {i}", "timesheet": "ts" + i})
+                return self.send(500, {"message": "the real API wants the lesson id here"})
+            if path.startswith("/course-types/crm"):
+                return self.send(403, {"message": "Forbidden"})
             if path.startswith("/files/ts") and path.endswith("/data"):
                 return self.send(200, TIMESHEET)
         self.send(404, {})

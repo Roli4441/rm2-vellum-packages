@@ -84,7 +84,8 @@ function parseIcs(text) {
             room: e.LOCATION || "",
             subject: subject ? subject[1] : "",
             lesson: lesson ? +lesson[1] : null,
-            courseTypeId: e["X-EVENTDATA-COURSETYPE_ID"] || "",
+            courseTypeId: e["X-EVENTDATA-COURSETYPE_ID"] || "",   // a CRM id, see matchCourseType
+            subjectId: e["X-EVENTDATA-SUBJECT_ID"] || "",
             format: e["X-EVENTDATA-FORMAT"] || ""
         });
     }
@@ -160,13 +161,42 @@ function courseTypeOf(t) {
     return { id: t.id || t._id, label: bits.join(" · ") || String(t.id || t._id) };
 }
 
+// /course-types/<id>/lessons -> [{id, index, timesheet, title, sub}]. The list
+// already names each lesson's timesheet; /lessons/<index> is a server error
+// (it wants the lesson id), so the plan is read straight from /files/<timesheet>.
 function lessonsOf(list) {
     return (list || []).filter(function(l) { return l.published !== false && (l.lessonIndex === undefined || l.lessonIndex > 0); })
         .map(function(l) {
             var index = l.lessonIndex !== undefined ? l.lessonIndex : l.index;
-            var name = l.title || l.name || "";
-            return { id: l.id || l._id, index: index, title: (index !== undefined ? index + ". óra" : "Óra") + (name ? ": " + name : "") };
+            var name = l.summary || l.title || l.name || "";
+            return { id: l.id || l._id, index: index, timesheet: l.hideTimesheet ? "" : l.timesheet || "",
+                     title: (index !== undefined ? index + ". óra" : "Óra") + (name ? ": " + name : ""),
+                     sub: l.description || "" };
         }).sort(function(a, b) { return (a.index || 0) - (b.index || 0); });
+}
+
+// The timetable's course type is a CRM id that the MyLogiscool API refuses (403),
+// and the CRM subjects carry no link to the MyLogiscool course types. They share
+// the course number ("digital.intelligence.112" / "MIX 311 Kurzus" ->
+// "112 - Digital Intelligence" / "Mix Basic with Scoolcode Python (311)"), so
+// that and the subject's words pick it. -> course type id, or "" if unsure.
+function matchCourseType(crmSubject, courseTypes) {
+    if (!crmSubject) return "";
+    var text = ((crmSubject.key || "") + " " + (crmSubject.name || "")).toLowerCase();
+    var num = /(?:^|\D)(\d{3})(?:\D|$)/.exec(text);
+    if (!num) return "";
+    var event = /event|open-day|camp|workshop/.test(text);
+    var words = text.split(/[^a-z]+/).filter(function(w) { return w.length > 3 && ["kurzus", "digit", "hun"].indexOf(w) < 0; });
+    var best = null, bestScore = -1;
+    courseTypes.forEach(function(c) {
+        var name = ((c.name || "") + " " + (c.internalName || "")).toLowerCase();
+        if (!new RegExp("(^|\\D)" + num[1] + "(\\D|$)").test(name)) return;
+        var score = 0;
+        words.forEach(function(w) { if (name.indexOf(w) >= 0) score += 2; });
+        if (/open day|camp|workshop/.test(name) !== event) score -= 5;
+        if (score > bestScore || (score === bestScore && (+c.version || 0) > (+best.version || 0))) { best = c; bestScore = score; }
+    });
+    return best ? best.id : "";
 }
 
 // ---- Lesson plan (timesheet) ----
@@ -185,12 +215,12 @@ function lessonSections(timesheet) {
             minutes: +g.duration || 0,
             html: inner.map(entryHtml).filter(Boolean).join("<hr/>")
         };
-    });
+    }).filter(function(sec) { return sec.title || sec.html; });
 }
 
 function entryTitle(e) {
     var names = { text: "", task: "Feladat", quiz: "Kvíz", challenge: "Kihívás", video: "Videó", code: "Kód",
-                  "secret-code": "Titkos kód", "block-tree": "Blokkfa" };
+                  "secret-code": "Titkos kód", "block-tree": "Blokkfa", status: "" };
     return names[e.type] !== undefined ? names[e.type] : e.type || "";
 }
 
@@ -202,6 +232,7 @@ function entryHtml(e) {
     case "video": return cleanHtml(c.details || "") + "<p><i>▶ Videó (" + escapeHtml(c.source || "") + ") – a tableten nem játszható le</i></p>";
     case "task": return cleanHtml(c.details || "") + "<p><i>Feladat a MyLogiscoolban" + (c.project_kind ? " (" + escapeHtml(c.project_kind) + ")" : "") + "</i></p>";
     case "quiz": return "<p><b>Kvíz</b>" + (c.quizName ? ": " + escapeHtml(c.quizName) : "") + "</p>";
+    case "status": return "";
     default:
         var label = entryTitle(e);
         return (c.details ? cleanHtml(c.details) : "") + (label ? "<p><i>" + escapeHtml(label) + "</i></p>" : "");
@@ -229,6 +260,7 @@ if (typeof module !== "undefined") {
         parseEnvConfig: parseEnvConfig, authorizeUrl: authorizeUrl, codeFromUrl: codeFromUrl,
         parseIcs: parseIcs, upcomingDays: upcomingDays, prettySubject: prettySubject,
         curriculaFromTree: curriculaFromTree, curriculaFromLegacy: curriculaFromLegacy, lessonsOf: lessonsOf,
+        matchCourseType: matchCourseType,
         lessonSections: lessonSections, cleanHtml: cleanHtml
     };
 }
