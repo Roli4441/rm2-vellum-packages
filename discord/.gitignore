@@ -1,3 +1,4 @@
 server/rm-discord
 app/dist/
 .secret
+__pycache__/

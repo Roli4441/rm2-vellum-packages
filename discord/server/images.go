@@ -179,4 +179,3 @@ func (im *images) clear() {
 	im.srcs = map[string]imgSrc{}
 	im.smu.Unlock()
 }
-
