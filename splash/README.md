@@ -1,12 +1,15 @@
 # Rendszerképernyők
 
-Telepítő a kikapcsolás, indulás, újraindítás, lemerült akku és túlmelegedés
-képernyőkhöz (`/usr/share/remarkable/*.png`).
+Krétatáblás tervrajz-stílusú képernyők (1404×1872), a `/usr/share/remarkable/` mappába:
 
-A képek nincsenek a repóban (szerzői jogi okból), csak a tableten:
-tedd őket a szkript mellé `poweroff.png`, `starting.png`, `rebooting.png`,
-`batteryempty.png`, `overheating.png` néven (1404×1872, szürkeárnyalatos PNG).
-Ami hiányzik, az a gyári képet kapja vissza.
+| Fájl | Kép |
+|---|---|
+| `poweroff.png` | retró rakéta (kikapcsolás) |
+| `starting.png` | gőzmozdony (indulás) |
+| `batteryempty.png` | kézi konzol robbantott nézetben (lemerült akku) |
+
+A rajzokat ChatGPT-vel generáltuk, a keretet, feliratokat és jelmagyarázatot egy szkript tette rá.
+Az újraindítás és a túlmelegedés kép gyári marad (ami nincs a mappában, azt a telepítő a gyári mentésből állítja vissza).
 
 Az alvóképernyőt (`suspended.png`) a `calendar` csomag állítja elő, ezt a szkript nem írja felül.
 
@@ -17,7 +20,3 @@ ssh remarkable sh /home/root/splash/install.sh
 
 Az első futás a gyári képeket a `/home/root/splash-original/` mappába menti.
 Firmware-frissítés után újra kell futtatni.
-
-Jelenleg a tableten: USS Enterprise tervrajz, a
-[ahnyerkeester/reMarkbly-Random](https://github.com/ahnyerkeester/reMarkbly-Random)
-alvóképéből, képernyőnként átírt felirattal.
