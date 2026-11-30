@@ -13,17 +13,48 @@ Rectangle {
     signal close
     function unloading() {}
 
-    readonly property string icsUrl: "@ICS_URL@"
+    property string icsUrl: "@ICS_URL@"
+    // Overridable for dev/test_app.qml, which runs the app against dev/mock_logiscool.py.
+    property string envConfigUrl: L.envConfigUrl
+    property string configDir: "file:///home/root/.config"
 
     // Kept between runs. The password is only stored when the user ticks "remember".
     Settings {
         id: store
-        location: "file:///home/root/.config/logiscool-app.ini"
+        location: root.configDir + "/logiscool-app.ini"
         property string token: ""
         property string username: ""
         property string password: ""
         property bool remember: true
     }
+
+    // What was last downloaded, shown when there is no wifi or while refreshing.
+    // (No LocalStorage: the tablet's Qt has no SQLite driver.)
+    Settings {
+        id: cache
+        location: root.configDir + "/logiscool-cache.ini"
+        property string ics: ""
+        property string icsTime: ""
+        property string curricula: ""
+        property string lessonLists: "{}"   // courseTypeId -> lessons
+        property string lessons: "{}"       // "courseTypeId/index" -> {title, sections, time}
+    }
+
+    function cacheGet(name, key) {
+        try { return JSON.parse(cache[name])[key]; } catch (e) { return undefined; }
+    }
+    function cachePut(name, key, value, keep) {
+        var map = {};
+        try { map = JSON.parse(cache[name]); } catch (e) {}
+        map[key] = value;
+        var keys = Object.keys(map);
+        if (keep && keys.length > keep) {
+            keys.sort(function(a, b) { return (map[a].time || 0) - (map[b].time || 0); });
+            for (var i = 0; i < keys.length - keep; i++) delete map[keys[i]];
+        }
+        cache[name] = JSON.stringify(map);
+    }
+    function savedAt(ms) { return Qt.formatDateTime(new Date(+ms), "MM.dd. HH:mm"); }
 
     property string view: icsUrl !== "" ? "timetable" : "browse"   // timetable | browse | lesson | login
     property string lastView: view
@@ -45,6 +76,7 @@ Rectangle {
     property string lessonTitle: ""
     property var sections: []
 
+    property string openingKey: ""     // the lesson being opened
     property var afterLogin: null       // what to run once logged in
     property string loginMessage: ""
     property bool loginBusy: false
@@ -52,6 +84,8 @@ Rectangle {
     // ---------- Network ----------
 
     // One XHR with a timeout; done(xhr) is called once, xhr.status 0 on failure.
+    // onHeaders(xhr) may look at the headers but must not stop the request:
+    // abort() inside onreadystatechange crashes Qt (and with it xochitl).
     function request(method, url, body, done, onHeaders) {
         var xhr = new XMLHttpRequest();
         var finished = false;
@@ -59,12 +93,20 @@ Rectangle {
         function finish() {
             if (finished) return;
             finished = true;
-            timer.stop(); timer.destroy();
+            timer.stop();
+            timer.destroy(1000);
             done(xhr);
         }
-        timer.triggered.connect(function() { xhr.abort(); finish(); });
+        timer.triggered.connect(function() {
+            if (finished) return;
+            finished = true;      // whatever abort() reports now is ignored
+            xhr.abort();
+            timer.destroy(1000);
+            done({ status: 0, responseText: "", responseURL: "", getResponseHeader: function() { return null; } });
+        });
         xhr.onreadystatechange = function() {
-            if (xhr.readyState === XMLHttpRequest.HEADERS_RECEIVED && onHeaders && onHeaders(xhr)) { xhr.abort(); finish(); }
+            if (finished) return;
+            if (xhr.readyState === XMLHttpRequest.HEADERS_RECEIVED && onHeaders) onHeaders(xhr);
             else if (xhr.readyState === XMLHttpRequest.DONE) finish();
         };
         xhr.open(method, url);
@@ -81,7 +123,7 @@ Rectangle {
 
     function withEnv(next) {
         if (env) { next(); return; }
-        request("GET", L.envConfigUrl, null, function(xhr) {
+        request("GET", envConfigUrl, null, function(xhr) {
             env = L.parseEnvConfig(xhr.status === 200 ? xhr.responseText : "");
             next();
         });
@@ -121,9 +163,8 @@ Rectangle {
                         done("");
                     });
                 }, function(h) {
-                    // Stop at the redirect that carries the code; no need to load MyLogiscool itself.
-                    code = L.codeFromUrl(h.getResponseHeader("Location")) || L.codeFromUrl(h.responseURL);
-                    return code !== "";
+                    // The redirect carrying the code, in case it is not followed.
+                    code = code || L.codeFromUrl(h.getResponseHeader("Location"));
                 });
             });
         });
@@ -133,7 +174,11 @@ Rectangle {
     // (silently with a remembered password, otherwise through the login page)
     // and then repeats the call.
     function api(path, done, retried) {
-        if (store.token === "") { needLogin("", function() { api(path, done, true); }); return; }
+        if (store.token === "") {
+            if (retried) done(null, { status: 401 });
+            else needLogin("", function() { api(path, done, true); });
+            return;
+        }
         withEnv(function() {
             var url = env.apiUrl + path + (path.indexOf("?") >= 0 ? "&" : "?") + "access_token=" + encodeURIComponent(store.token);
             request("GET", url, null, function(xhr) {
@@ -184,6 +229,7 @@ Rectangle {
             view = lastView === "login" ? "browse" : lastView;
             status = "";
             runAfterLogin();
+            if (cache.ics !== "") prefetch(L.parseIcs(cache.ics));
         });
     }
 
@@ -191,40 +237,81 @@ Rectangle {
         store.token = "";
         store.password = "";
         afterLogin = null;
-        curricula = null;
         status = "Kiléptél. A jelszót is elfelejtettem.";
     }
 
     // ---------- Timetable ----------
 
+    function showIcs(text) {
+        var events = L.parseIcs(text);
+        days = L.upcomingDays(events, new Date(), 21);
+        timetableLoaded = new Date();
+        return events;
+    }
+
     function loadTimetable() {
         if (icsUrl === "") return;
+        if (cache.ics !== "" && !timetableLoaded) showIcs(cache.ics);
         status = "Órarend frissítése…";
         request("GET", icsUrl, null, function(xhr) {
-            if (xhr.status !== 200) { fail(netError(xhr, "az órarend")); return; }
-            days = L.upcomingDays(L.parseIcs(xhr.responseText), new Date(), 21);
-            timetableLoaded = new Date();
+            if (xhr.status !== 200) {
+                if (cache.ics !== "") status = "Nincs kapcsolat, a " + savedAt(cache.icsTime) + "-kor mentett órarend látszik.";
+                else fail(netError(xhr, "az órarend"));
+                return;
+            }
+            cache.ics = xhr.responseText;
+            cache.icsTime = String(Date.now());
+            prefetch(showIcs(xhr.responseText));
             status = "Órarend frissítve " + Qt.formatTime(timetableLoaded, "HH:mm");
+        });
+    }
+
+    // The plans of the next week's classes, so they open without wifi too.
+    function prefetch(events) {
+        if (store.token === "") return;
+        var now = new Date(), until = new Date(Date.now() + 8 * 86400000), seen = {};
+        events.forEach(function(e) {
+            var key = e.courseTypeId + "/" + e.lesson;
+            if (!e.courseTypeId || e.lesson === null || e.end < now || e.start > until || seen[key]) return;
+            seen[key] = true;
+            fetchLesson(e.courseTypeId, e.lesson, function() {}, true);
         });
     }
 
     // ---------- Curriculum ----------
 
-    function openBrowse() {
+    // The saved list is used unless `force` (the Frissítés button).
+    function openBrowse(force) {
         view = "browse";
-        if (curricula) { if (!levels.length) showCurricula(); return; }
+        if (curricula && !force) { if (!levels.length) showCurricula(); return; }
+        if (!force && cache.curricula !== "") {
+            try { curricula = JSON.parse(cache.curricula); showCurricula(); return; } catch (e) {}
+        }
         status = "Tananyag betöltése…";
+        function got(list) {
+            curricula = list;
+            cache.curricula = JSON.stringify(list);
+            levels = [];
+            showCurricula();
+        }
+        function failed(xhr, what) {
+            if (cache.curricula !== "") {
+                curricula = JSON.parse(cache.curricula);
+                if (!levels.length) showCurricula();
+                status = "Nincs kapcsolat, a mentett tananyaglista látszik.";
+            } else fail(netError(xhr, what));
+        }
         api("/crm-curricula/tree", function(tree, xhr) {
-            if (tree && tree.curricula && tree.curricula.length) { curricula = L.curriculaFromTree(tree); showCurricula(); return; }
+            if (tree && tree.curricula && tree.curricula.length) { got(L.curriculaFromTree(tree)); return; }
+            if (!tree && xhr.status === 0) { failed(xhr, "a tananyaglista"); return; }
             // Accounts without the CRM curriculum see the older list.
             api("/curricula?published=true", function(c, x1) {
-                if (!c) { fail(netError(x1, "a tananyaglista")); return; }
+                if (!c) { failed(x1, "a tananyaglista"); return; }
                 api("/subjects?published=true", function(s, x2) {
-                    if (!s) { fail(netError(x2, "a tantárgylista")); return; }
+                    if (!s) { failed(x2, "a tantárgylista"); return; }
                     api("/course-types?published=true", function(t, x3) {
-                        if (!t) { fail(netError(x3, "a kurzuslista")); return; }
-                        curricula = L.curriculaFromLegacy(c, s, t);
-                        showCurricula();
+                        if (!t) { failed(x3, "a kurzuslista"); return; }
+                        got(L.curriculaFromLegacy(c, s, t));
                     });
                 });
             });
@@ -264,9 +351,12 @@ Rectangle {
     function loadLessonList(id, done) {
         if (courseTypeId === id && lessonList.length) { done(lessonList); return; }
         api("/course-types/" + id + "/lessons?published=true", function(list, xhr) {
-            if (!list) { fail(netError(xhr, "az óralista")); return; }
+            var lessons = list ? L.lessonsOf(list) : cacheGet("lessonLists", id);
+            if (!lessons) { fail(netError(xhr, "az óralista")); return; }
+            if (list) cachePut("lessonLists", id, lessons);
+            else status = "Nincs kapcsolat, a mentett óralista látszik.";
             courseTypeId = id;
-            lessonList = L.lessonsOf(list);
+            lessonList = lessons;
             done(lessonList);
         });
     }
@@ -281,25 +371,47 @@ Rectangle {
         if (levels.length > 1) levels = levels.slice(0, -1);
     }
 
-    // Lesson `index` of a course type: lesson metadata, then its timesheet (the plan itself).
-    function openLesson(id, label, index) {
-        status = "Óra betöltése…";
-        courseLabel = label;
+    // Lesson `index` of a course type: lesson metadata, then its timesheet
+    // (the plan itself). done(plan) or done(null, error); every plan is saved.
+    // quiet: no login page if the token is gone (background prefetch).
+    function fetchLesson(id, index, done, quiet) {
         api("/course-types/" + id + "/lessons/" + index, function(lesson, xhr) {
-            if (!lesson || !lesson.timesheet) { fail(lesson ? "ennek az órának nincs óravázlata" : netError(xhr, "az óra")); return; }
+            if (!lesson || !lesson.timesheet) { done(null, lesson ? "ennek az órának nincs óravázlata" : netError(xhr, "az óra")); return; }
             api("/files/" + lesson.timesheet + "/data", function(ts, xhr2) {
-                if (!ts) { fail(netError(xhr2, "az óravázlat")); return; }
-                courseTypeId = id;
-                lessonIndex = index;
+                if (!ts) { done(null, netError(xhr2, "az óravázlat")); return; }
                 var name = lesson.title || lesson.name || "";
-                lessonTitle = index + ". óra" + (name ? ": " + name : "");
-                sections = L.lessonSections(ts);
-                if (view !== "lesson") lastView = view;
-                view = "lesson";
-                status = sections.length ? "" : "Az óravázlat üres.";
-                lessonPage.contentY = 0;
-                if (!lessonList.length || courseTypeId !== id) loadLessonList(id, function() {});
-            });
+                var plan = { title: index + ". óra" + (name ? ": " + name : ""), sections: L.lessonSections(ts), time: Date.now() };
+                cachePut("lessons", id + "/" + index, plan, 80);
+                done(plan);
+            }, quiet);
+        }, quiet);
+    }
+
+    function showLesson(id, index, plan) {
+        courseTypeId = id;
+        lessonIndex = index;
+        lessonTitle = plan.title;
+        sections = plan.sections;
+        if (view !== "lesson") lastView = view;
+        view = "lesson";
+        lessonPage.contentY = 0;
+    }
+
+    // A saved plan shows at once; the fresh one replaces it when it arrives.
+    function openLesson(id, label, index) {
+        courseLabel = label;
+        openingKey = id + "/" + index;
+        var saved = cacheGet("lessons", openingKey);
+        if (saved) showLesson(id, index, saved);
+        status = saved ? "Mentett óravázlat (" + savedAt(saved.time) + "), frissítés…" : "Óra betöltése…";
+        fetchLesson(id, index, function(plan, err) {
+            if (openingKey !== id + "/" + index) return;   // another lesson was opened meanwhile
+            if (plan) {
+                showLesson(id, index, plan);
+                status = plan.sections.length ? "" : "Az óravázlat üres.";
+            } else if (saved) status = "Nincs kapcsolat, a " + savedAt(saved.time) + "-kor mentett óravázlat látszik.";
+            else { fail(err); return; }
+            if (!lessonList.length || courseTypeId !== id) loadLessonList(id, function() {});
         });
     }
 
@@ -358,7 +470,7 @@ Rectangle {
                 onClicked: {
                     if (root.view === "timetable") root.loadTimetable();
                     else if (root.view === "lesson") root.openLesson(root.courseTypeId, root.courseLabel, root.lessonIndex);
-                    else { root.curricula = null; root.levels = []; root.openBrowse(); }
+                    else root.openBrowse(true);
                 }
             }
             PillButton {
