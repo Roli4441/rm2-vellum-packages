@@ -88,6 +88,46 @@ class Image:
                 d = math.hypot(x + 0.5 - cx, y + 0.5 - cy)
                 self.blend(x, y, v, min(1.0, r + 0.5 - d))
 
+    def ellipse(self, cx, cy, rx, ry, v):
+        """Anti-aliased filled ellipse (approximate edge coverage)."""
+        rm = (rx + ry) / 2.0
+        for y in range(int(cy - ry - 1), int(cy + ry + 2)):
+            for x in range(int(cx - rx - 1), int(cx + rx + 2)):
+                d = math.hypot((x + 0.5 - cx) / rx, (y + 0.5 - cy) / ry)
+                self.blend(x, y, v, min(1.0, (1 - d) * rm + 0.5))
+
+    def polygon(self, pts, v, ss=4):
+        """Filled polygon, ss x ss supersampled for smooth edges."""
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        n = len(pts)
+
+        def inside(px, py):
+            c = False
+            for i in range(n):
+                (x0, y0), (x1, y1) = pts[i], pts[i - 1]
+                if (y0 > py) != (y1 > py) and px < (x1 - x0) * (py - y0) / (y1 - y0) + x0:
+                    c = not c
+            return c
+        for y in range(int(min(ys)), int(max(ys)) + 1):
+            for x in range(int(min(xs)), int(max(xs)) + 1):
+                hits = sum(inside(x + (i + 0.5) / ss, y + (j + 0.5) / ss)
+                           for i in range(ss) for j in range(ss))
+                self.blend(x, y, v, hits / float(ss * ss))
+
+    def arc(self, cx, cy, r, a0, a1, width, v, steps=12):
+        """Thick arc from angle a0 to a1 (degrees, 0 = right, clockwise)."""
+        pts = [(cx + r * math.cos(math.radians(a0 + (a1 - a0) * i / steps)),
+                cy + r * math.sin(math.radians(a0 + (a1 - a0) * i / steps)))
+               for i in range(steps + 1)]
+        for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+            self.line(x0, y0, x1, y1, width, v)
+
+    def round_rect(self, x, y, w, h, r, v):
+        self.rect(x + r, y, w - 2 * r, h, v)
+        self.rect(x, y + r, w, h - 2 * r, v)
+        for cx, cy in ((x + r, y + r), (x + w - r, y + r), (x + r, y + h - r), (x + w - r, y + h - r)):
+            self.disc(cx, cy, r, v)
+
     def line(self, x0, y0, x1, y1, width, v):
         """Anti-aliased thick line with round caps."""
         r = width / 2.0
@@ -1014,6 +1054,98 @@ def _event_detail(evt):
     return "  ·  ".join(p for p in parts if p)
 
 
+# ─── Mascot: a little sleeping cat with a speech bubble ─────────────
+
+MASCOT_H = 150  # height of the mascot band above the weather strip
+
+
+def _draw_cat(img, x, y, s):
+    """Sleeping cat loaf in the s x s box at (x, y)."""
+    fur, inner, face = DGRAY, 165, WHITE
+    P = lambda px, py: (x + px * s, y + py * s)
+    img.ellipse(*P(0.56, 0.74), 0.40 * s, 0.23 * s, fur)             # body
+    img.arc(*P(0.70, 0.70), 0.22 * s, -30, 110, 0.07 * s, 60)        # tail, curled on top
+    img.disc(*P(0.625, 0.907), 0.04 * s, 60)                          # tail tip
+    for ear, ins in ((((0.12, 0.42), (0.13, 0.13), (0.33, 0.30)),
+                      ((0.17, 0.36), (0.17, 0.22), (0.27, 0.31))),
+                     (((0.33, 0.29), (0.52, 0.13), (0.53, 0.41)),
+                      ((0.38, 0.30), (0.49, 0.22), (0.49, 0.35)))):
+        img.polygon([P(*p) for p in ear], fur)
+        img.polygon([P(*p) for p in ins], inner)
+    img.disc(*P(0.32, 0.50), 0.22 * s, fur)                           # head
+    for ex in (0.24, 0.41):                                           # closed eyes
+        img.arc(*P(ex, 0.47), 0.05 * s, 15, 165, 0.026 * s, face, steps=8)
+    img.disc(*P(0.325, 0.565), 0.018 * s, inner)                      # nose
+    for bx in (0.19, 0.46):                                           # blush
+        img.disc(*P(bx, 0.59), 0.03 * s, 130)
+    for sx, sy, dx, dy in ((0.13, 0.56, -0.12, -0.02), (0.13, 0.61, -0.12, 0.03),
+                           (0.52, 0.56, 0.12, -0.02), (0.52, 0.61, 0.12, 0.03)):
+        x0, y0 = P(sx, sy)                                            # whiskers
+        img.line(x0, y0, x0 + dx * s, y0 + dy * s, max(2, 0.012 * s), 120)
+
+
+def _mascot_lines(events, today, now, icon_type, temp):
+    """Two short, friendly lines for the speech bubble."""
+    def todo_on(day, after=None):
+        n = 0
+        for e in events:
+            a, b = _event_days(e)
+            if a <= day <= b:
+                end = e.get("dtend") or e["dtstart"]
+                if after and isinstance(end, datetime.datetime) and end <= after:
+                    continue
+                n += 1
+        return n
+
+    night = now.hour >= 21 or now.hour < 5
+    if night:
+        first = "Jó éjszakát!"
+        n = todo_on(today + datetime.timedelta(days=1) if now.hour >= 21 else today)
+        second = "Holnap szabad vagy." if n == 0 and now.hour >= 21 else \
+            "Ma szabad vagy." if n == 0 else \
+            ("Holnap" if now.hour >= 21 else "Ma") + " {} programod lesz.".format(n)
+        return first, second
+
+    total, left = todo_on(today), todo_on(today, after=now)
+    if total == 0:
+        first = "Ma szabad vagy! Szundi?"
+    elif left == 0:
+        first = "Mára kész vagy, pihi!"
+    else:
+        first = "Ma még {} programod van!".format(left)
+
+    if icon_type in ("rain", "storm"):
+        second = "Esernyőt ne felejtsd!"
+    elif icon_type == "snow":
+        second = "Havazik, öltözz fel!"
+    elif temp is not None and temp <= 2:
+        second = "Hideg van, sapka, sál!"
+    elif icon_type == "sun":
+        second = "Süt a nap, szép napot!"
+    else:
+        second = "Szép napot!"
+    return first, second
+
+
+def _draw_mascot(f, img, right, base_y, lines):
+    """Cat sitting on base_y at the right edge, bubble on its left."""
+    s = 150
+    cx = right - s
+    _draw_cat(img, cx, base_y - s * 0.97 - 4, s)
+    f.put(f.small, img, cx + s * 0.50, base_y - s * 1.10, "z", MGRAY)
+    f.put(f.hdate, img, cx + s * 0.62, base_y - s * 1.28, "Z", DGRAY)
+
+    pad, lh = 22, 34
+    w = max(f.width(f.small, t) for t in lines) + 2 * pad
+    h = lh * len(lines) + 2 * pad - 10
+    bx, by = cx - w - 34, base_y - s * 0.95
+    img.round_rect(bx, by, w, h, 20, 232)
+    img.polygon([(bx + w - 2, by + h * 0.45), (bx + w + 30, by + h * 0.62),
+                 (bx + w - 2, by + h * 0.75)], 232)
+    for i, t in enumerate(lines):
+        f.put(f.small, img, bx + pad, by + pad - 4 + i * lh, t, BLACK if i == 0 else DGRAY)
+
+
 def render_calendar(events, today, output_path, days_to_show=DAYS_TO_SHOW,
                     w_lat=WEATHER_LAT, w_lon=WEATHER_LON, w_city=WEATHER_CITY,
                     status="", now=None):
@@ -1059,7 +1191,7 @@ def render_calendar(events, today, output_path, days_to_show=DAYS_TO_SHOW,
                 by_day[d].append(evt)
 
     footer_y = SCREEN_H - MARGIN - 24
-    bottom = footer_y - 92          # weather details strip lives below
+    bottom = footer_y - 92 - MASCOT_H   # mascot and weather strip live below
     time_w = f.width(f.time, "00:00 – 00:00") + 26
     row_h = 54
 
@@ -1113,8 +1245,11 @@ def render_calendar(events, today, output_path, days_to_show=DAYS_TO_SHOW,
             y += 8
         y += 16
 
-    # ── Weather details strip ───────────────────────────────────────
+    # ── Mascot + weather details strip ──────────────────────────────
     sy = footer_y - 78
+    temp = cur.get("temperature_2m") if cur else None
+    icon_type = _weather_icon_type(cur.get("weather_code", 3)) if cur else None
+    _draw_mascot(f, img, R, sy, _mascot_lines(events, today, now, icon_type, temp))
     img.hline(L, sy, R - L, MGRAY, 2)
     if cur:
         parts = ["Hőérzet " + _deg(cur.get("apparent_temperature", 0)),
