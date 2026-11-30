@@ -1,0 +1,8 @@
+{
+    "id": "hu.pacuka.tinta",
+    "name": "Tinta",
+    "loadsBackend": true,
+    "entry": "/ui/main.qml",
+    "supportsScaling": false,
+    "canHaveMultipleFrontends": false
+}

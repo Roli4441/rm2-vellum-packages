@@ -1,0 +1,48 @@
+# Unsigned iOS build of the pairing app, for sideloading with AltStore or
+# SideStore. Run it by hand from the Actions tab.
+name: Tinta Párosítás (iOS, aláíratlan IPA)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: phone
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode 26
+        run: |
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          echo "Using $X"
+          sudo xcode-select -s "$X"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.5
+          channel: stable
+          cache: true
+
+      - name: Tests
+        run: flutter test
+
+      - name: Build (no code signing)
+        run: flutter build ios --release --no-codesign
+
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -qry TintaParositas.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TintaParositas-ios
+          path: phone/TintaParositas.ipa

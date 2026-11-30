@@ -1,0 +1,19 @@
+<RCC>
+    <qresource>
+        <file>ui/ComposePage.qml</file>
+        <file>ui/ConversationPage.qml</file>
+        <file>ui/InkCanvas.qml</file>
+        <file>ui/InkStroke.qml</file>
+        <file>ui/Keyboard.qml</file>
+        <file>ui/Label.qml</file>
+        <file>ui/LibraryPage.qml</file>
+        <file>ui/ListPage.qml</file>
+        <file>ui/MessageItem.qml</file>
+        <file>ui/Pager.qml</file>
+        <file>ui/PillButton.qml</file>
+        <file>ui/main.qml</file>
+        <file>ui/fonts/Outfit-Bold.ttf</file>
+        <file>ui/fonts/Outfit-Regular.ttf</file>
+        <file>ui/fonts/Outfit-SemiBold.ttf</file>
+    </qresource>
+</RCC>

@@ -1,0 +1,27 @@
+<RCC>
+    <qresource>
+        <file>ui/main.qml</file>
+        <file>ui/Label.qml</file>
+        <file>ui/InkStroke.qml</file>
+        <file>ui/PillButton.qml</file>
+        <file>ui/Dates.js</file>
+        <file>ui/Average.js</file>
+        <file>ui/AverageCalculator.qml</file>
+        <file>ui/img/logo.png</file>
+        <file>ui/fonts/Outfit-Regular.ttf</file>
+        <file>ui/fonts/Outfit-SemiBold.ttf</file>
+        <file>ui/fonts/Outfit-Bold.ttf</file>
+        <file>ui/LoginPage.qml</file>
+        <file>ui/LoginField.qml</file>
+        <file>ui/Keyboard.qml</file>
+        <file>ui/AccountPage.qml</file>
+        <file>ui/LessonRow.qml</file>
+        <file>ui/LessonPage.qml</file>
+        <file>ui/TodayPage.qml</file>
+        <file>ui/WeekPage.qml</file>
+        <file>ui/Pager.qml</file>
+        <file>ui/GradesPage.qml</file>
+        <file>ui/TasksPage.qml</file>
+        <file>ui/AbsencesPage.qml</file>
+    </qresource>
+</RCC>

@@ -1,0 +1,6 @@
+{"uuid": "c1", "name": "Reformkor összefoglaló", "updatedAt": "2026-11-08 12:40", "model": "Claude Opus 5.5", "leaf": "m4", "messages": [
+  {"uuid": "m1", "sender": "human", "text": "Készíts egy rövid összefoglalót a reformkorról a 17-18. lecke alapján!", "notes": [], "attachments": ["Történelem 10 – tankönyv"], "files": []},
+  {"uuid": "m2", "sender": "assistant", "text": "## A reformkor (1825–1848)\n\nA **reformkor** az az időszak, amikor a magyar nemesség egy része felismerte, hogy az ország elmaradott.\n\n- **Széchenyi István**: *Hitel* (1830), Lánchíd, Akadémia\n- **Kossuth Lajos**: Pesti Hírlap, védegylet\n- Fő célok: jobbágyfelszabadítás, közteherviselés, magyar nyelv\n\nKészítettem belőle egy PDF-et is.", "notes": ["Gondolkodás", "Fájl átadása"], "attachments": [], "files": [{"name": "Reformkor_17-18_lecke_osszefoglalo.pdf", "path": "/mnt/user-data/outputs/Reformkor_17-18_lecke_osszefoglalo.pdf", "pdf": true}]},
+  {"uuid": "m3", "sender": "human", "text": "", "notes": [], "attachments": ["Kézírás"], "files": []},
+  {"uuid": "m4", "sender": "assistant", "text": "A kézírásod szerint azt kérdezted, mikor volt az **áprilisi törvények** szentesítése: **1848. április 11.**", "notes": [], "attachments": [], "files": []}
+]}

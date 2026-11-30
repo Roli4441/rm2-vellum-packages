@@ -1,0 +1,10 @@
+[Unit]
+Description=Generate calendar suspend screen
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/home/root/.python/bin/python3 /home/root/remarkable-calendar/remarkable-calendar.py
+StandardOutput=journal
+StandardError=journal

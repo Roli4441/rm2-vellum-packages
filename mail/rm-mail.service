@@ -1,0 +1,20 @@
+[Unit]
+Description=Read-only Gmail feed for the reMarkable mail app
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/rm-mail/mail_server.py
+EnvironmentFile=/etc/rm-mail.env
+DynamicUser=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+StateDirectory=rm-mail
+NoNewPrivileges=yes
+Restart=on-failure
+RestartSec=10
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target

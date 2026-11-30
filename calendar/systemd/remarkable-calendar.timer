@@ -1,0 +1,12 @@
+[Unit]
+Description=Update calendar suspend screen
+
+[Timer]
+# Run at 4 AM daily
+OnCalendar=*-*-* 04:00:00
+# Also run 2 min after boot (wait for WiFi)
+OnBootSec=120
+Persistent=true
+
+[Install]
+WantedBy=timers.target

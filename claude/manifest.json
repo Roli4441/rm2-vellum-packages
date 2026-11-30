@@ -1,0 +1,8 @@
+{
+    "id": "hu.roli.claude",
+    "name": "Claude",
+    "loadsBackend": true,
+    "entry": "/ui/main.qml",
+    "supportsScaling": false,
+    "canHaveMultipleFrontends": false
+}

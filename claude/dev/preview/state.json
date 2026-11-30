@@ -1,0 +1,19 @@
+[
+  {"type": 100, "contents": {"status": "ready", "updatedAt": "13:20", "conversations": [
+    {"uuid": "c1", "name": "Reformkor összefoglaló", "updatedAt": "2026-11-08 12:40"},
+    {"uuid": "c2", "name": "Bűn és bűnhődés – szereplők", "updatedAt": "2026-11-07 21:10"},
+    {"uuid": "c3", "name": "Másodfokú egyenlet megoldása lépésenként", "updatedAt": "2026-11-06 18:02"},
+    {"uuid": "c4", "name": "ICDL modulok", "updatedAt": "2026-11-03 19:54"},
+    {"uuid": "c5", "name": "DÖK SZMSZ szerkesztés", "updatedAt": "2026-11-02 08:31"},
+    {"uuid": "c6", "name": "Fizika: Newton törvényei", "updatedAt": "2026-11-01 16:44"},
+    {"uuid": "c7", "name": "Angol esszé javítása", "updatedAt": "2026-10-30 20:15"},
+    {"uuid": "c8", "name": "Kémia: oxidáció és redukció", "updatedAt": "2026-10-29 17:03"},
+    {"uuid": "c9", "name": "Történelem dolgozat felkészülés", "updatedAt": "2026-10-28 19:30"},
+    {"uuid": "c10", "name": "Biológia: sejtosztódás", "updatedAt": "2026-10-27 15:12"}
+  ]}},
+  {"type": 102, "contents": {"docs": [
+    {"id": "d1", "name": "Történelem 10 – tankönyv", "modified": "2026-11-05"},
+    {"id": "d2", "name": "Fizika feladatgyűjtemény", "modified": "2026-10-20"},
+    {"id": "d3", "name": "Reformkor összefoglaló", "modified": "2026-10-04"}
+  ]}}
+]
