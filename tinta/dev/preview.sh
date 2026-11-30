@@ -11,9 +11,5 @@ if [ -n "${STATE:-}" ]; then
 else
     (cd backend && go run . dev-login "$KAMU" && printf '{"status":"ready","view":%s}' "$(go run . dump)") > dev/preview/state.json
 fi
-if command -v qml6 >/dev/null; then
-    QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_XHR_ALLOW_FILE_READ=1         QML_IMPORT_PATH="$PWD/dev/preview" qml6 dev/preview/shot.qml -- "$PWD/dev/preview/shots"
-else
-    python dev/preview/run.py # no Qt install: PySide6 does the same
-fi
+python dev/preview/run.py # PySide6, with the app's resources.rcc
 ls dev/preview/shots

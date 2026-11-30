@@ -1,24 +1,21 @@
 import QtQuick 2.15
 import QtCore
+import "Theme.js" as Theme
+import "Cache.js" as Cache
 import "logiscool.js" as L
 
-// AppLoad frontend: the trainer's Logiscool timetable (dashboard ICS feed) and
-// the MyLogiscool teaching material (lesson plans). No backend: the tablet
-// talks to Logiscool itself. ICS_URL is filled in by build.py.
-Rectangle {
+// Logiscool: the trainer's timetable (dashboard ICS feed) and the MyLogiscool
+// teaching material (lesson plans). No backend: the tablet talks to Logiscool
+// itself. ICS_URL is filled in by build.py. Shared look: design/README.md.
+AppWindow {
     id: root
-    anchors.fill: parent
-    color: "white"
-
-    signal close
-    function unloading() {}
 
     property string icsUrl: "@ICS_URL@"
     // Overridable for dev/test_app.qml, which runs the app against dev/mock_logiscool.py.
     property string envConfigUrl: L.envConfigUrl
     property string configDir: "file:///home/root/.config"
 
-    // Kept between runs. The password is only stored when the user ticks "remember".
+    // The login, kept between runs. The password only when "remember" is ticked.
     Settings {
         id: store
         location: root.configDir + "/logiscool-app.ini"
@@ -27,34 +24,6 @@ Rectangle {
         property string password: ""
         property bool remember: true
     }
-
-    // What was last downloaded, shown when there is no wifi or while refreshing.
-    // (No LocalStorage: the tablet's Qt has no SQLite driver.)
-    Settings {
-        id: cache
-        location: root.configDir + "/logiscool-cache.ini"
-        property string ics: ""
-        property string icsTime: ""
-        property string curricula: ""
-        property string lessonLists: "{}"   // courseTypeId -> lessons
-        property string lessons: "{}"       // "courseTypeId/index" -> {title, sections, time}
-    }
-
-    function cacheGet(name, key) {
-        try { return JSON.parse(cache[name])[key]; } catch (e) { return undefined; }
-    }
-    function cachePut(name, key, value, keep) {
-        var map = {};
-        try { map = JSON.parse(cache[name]); } catch (e) {}
-        map[key] = value;
-        var keys = Object.keys(map);
-        if (keep && keys.length > keep) {
-            keys.sort(function(a, b) { return (map[a].time || 0) - (map[b].time || 0); });
-            for (var i = 0; i < keys.length - keep; i++) delete map[keys[i]];
-        }
-        cache[name] = JSON.stringify(map);
-    }
-    function savedAt(ms) { return Qt.formatDateTime(new Date(+ms), "MM.dd. HH:mm"); }
 
     property string view: icsUrl !== "" ? "timetable" : "browse"   // timetable | browse | lesson | login
     property string lastView: view
@@ -117,6 +86,9 @@ Rectangle {
 
     function fail(message) { status = "Hiba: " + message; }
 
+    // "Hiba: … · mentett adat: 07:12" while the saved copy is on screen.
+    function failSaved(message, saved) { status = "Hiba: " + message + " · mentett adat: " + Cache.when(saved); }
+
     function netError(xhr, what) {
         return xhr.status === 0 ? what + " nem érhető el (nincs wifi?)" : what + " hibát adott: HTTP " + xhr.status;
     }
@@ -172,7 +144,7 @@ Rectangle {
 
     // GET on the Scoolcode API. A missing or expired token logs in again
     // (silently with a remembered password, otherwise through the login page)
-    // and then repeats the call.
+    // and then repeats the call. retried (or quiet): never shows the login page.
     function api(path, done, retried) {
         if (store.token === "") {
             if (retried) done(null, { status: 401 });
@@ -184,7 +156,7 @@ Rectangle {
             request("GET", url, null, function(xhr) {
                 if (xhr.status === 200) {
                     var data;
-                    try { data = JSON.parse(xhr.responseText); } catch (e) { fail("érthetetlen válasz: " + path); return; }
+                    try { data = JSON.parse(xhr.responseText); } catch (e) { done(null, { status: 502 }); return; }
                     done(data, xhr);
                 } else if ((xhr.status === 401 || xhr.status === 403) && !retried) {
                     store.token = "";
@@ -229,7 +201,8 @@ Rectangle {
             view = lastView === "login" ? "browse" : lastView;
             status = "";
             runAfterLogin();
-            if (cache.ics !== "") prefetch(L.parseIcs(cache.ics));
+            var ics = Cache.load("logiscool/ics");
+            if (ics) prefetch(L.parseIcs(ics.value));
         });
     }
 
@@ -249,20 +222,38 @@ Rectangle {
         return events;
     }
 
+    // Day headings and classes in one list, for the Pager.
+    function timetableRows() {
+        var rows = [];
+        days.forEach(function(d) {
+            rows.push({ day: d.date });
+            d.events.forEach(function(e) { rows.push({ event: e }); });
+        });
+        return rows;
+    }
+
+    function dayLabel(d) {
+        var today = new Date();
+        var diff = Math.round((d - new Date(today.getFullYear(), today.getMonth(), today.getDate())) / 86400000);
+        var hu = Qt.locale("hu_HU");
+        var name = diff === 0 ? "Ma" : diff === 1 ? "Holnap" : hu.dayName(d.getDay());
+        return name.charAt(0).toUpperCase() + name.slice(1) + ", " + hu.toString(d, "MMMM d.");
+    }
+
     function loadTimetable() {
         if (icsUrl === "") return;
-        if (cache.ics !== "" && !timetableLoaded) showIcs(cache.ics);
+        var saved = Cache.load("logiscool/ics");
+        if (saved && !timetableLoaded) showIcs(saved.value);
         status = "Órarend frissítése…";
         request("GET", icsUrl, null, function(xhr) {
             if (xhr.status !== 200) {
-                if (cache.ics !== "") status = "Nincs kapcsolat, a " + savedAt(cache.icsTime) + "-kor mentett órarend látszik.";
+                if (saved) failSaved(netError(xhr, "az órarend"), saved.saved);
                 else fail(netError(xhr, "az órarend"));
                 return;
             }
-            cache.ics = xhr.responseText;
-            cache.icsTime = String(Date.now());
+            Cache.save("logiscool/ics", xhr.responseText);
             prefetch(showIcs(xhr.responseText));
-            status = "Órarend frissítve " + Qt.formatTime(timetableLoaded, "HH:mm");
+            status = "Frissítve " + Qt.formatTime(timetableLoaded, "HH:mm");
         });
     }
 
@@ -284,21 +275,20 @@ Rectangle {
     function openBrowse(force) {
         view = "browse";
         if (curricula && !force) { if (!levels.length) showCurricula(); return; }
-        if (!force && cache.curricula !== "") {
-            try { curricula = JSON.parse(cache.curricula); showCurricula(); return; } catch (e) {}
-        }
+        var saved = Cache.load("logiscool/curricula");
+        if (saved && !force) { curricula = saved.value; showCurricula(); return; }
         status = "Tananyag betöltése…";
         function got(list) {
             curricula = list;
-            cache.curricula = JSON.stringify(list);
+            Cache.save("logiscool/curricula", list);
             levels = [];
             showCurricula();
         }
         function failed(xhr, what) {
-            if (cache.curricula !== "") {
-                curricula = JSON.parse(cache.curricula);
+            if (saved) {
+                curricula = saved.value;
                 if (!levels.length) showCurricula();
-                status = "Nincs kapcsolat, a mentett tananyaglista látszik.";
+                failSaved(netError(xhr, what), saved.saved);
             } else fail(netError(xhr, what));
         }
         api("/crm-curricula/tree", function(tree, xhr) {
@@ -341,7 +331,7 @@ Rectangle {
     function pushLessons(id, label) {
         status = "Órák betöltése…";
         loadLessonList(id, function(list) {
-            status = list.length ? "" : "Ehhez a kurzushoz nincs közzétett óra.";
+            if (status === "Órák betöltése…") status = list.length ? "" : "Ehhez a kurzushoz nincs közzétett óra.";
             pushLevel(label, list.map(function(l) {
                 return { label: l.title, sub: "", action: function() { openLesson(id, label, l.index); } };
             }));
@@ -351,23 +341,22 @@ Rectangle {
     function loadLessonList(id, done) {
         if (courseTypeId === id && lessonList.length) { done(lessonList); return; }
         api("/course-types/" + id + "/lessons?published=true", function(list, xhr) {
-            var lessons = list ? L.lessonsOf(list) : cacheGet("lessonLists", id);
-            if (!lessons) { fail(netError(xhr, "az óralista")); return; }
-            if (list) cachePut("lessonLists", id, lessons);
-            else status = "Nincs kapcsolat, a mentett óralista látszik.";
+            var saved = list ? null : Cache.load("logiscool/lessons/" + id);
+            if (!list && !saved) { fail(netError(xhr, "az óralista")); return; }
+            if (list) Cache.save("logiscool/lessons/" + id, L.lessonsOf(list));
+            else failSaved(netError(xhr, "az óralista"), saved.saved);
             courseTypeId = id;
-            lessonList = lessons;
+            lessonList = list ? L.lessonsOf(list) : saved.value;
             done(lessonList);
         });
     }
 
     function pushLevel(title, items) {
         levels = levels.concat([{ title: title, items: items }]);
-        list.positionViewAtBeginning();
     }
 
     function back() {
-        if (view === "lesson") { view = levels.length ? "browse" : lastView; return; }
+        if (view === "lesson") { view = lastView === "lesson" || lastView === "login" ? "browse" : lastView; return; }
         if (levels.length > 1) levels = levels.slice(0, -1);
     }
 
@@ -380,8 +369,9 @@ Rectangle {
             api("/files/" + lesson.timesheet + "/data", function(ts, xhr2) {
                 if (!ts) { done(null, netError(xhr2, "az óravázlat")); return; }
                 var name = lesson.title || lesson.name || "";
-                var plan = { title: index + ". óra" + (name ? ": " + name : ""), sections: L.lessonSections(ts), time: Date.now() };
-                cachePut("lessons", id + "/" + index, plan, 80);
+                var plan = { title: index + ". óra" + (name ? ": " + name : ""), sections: L.lessonSections(ts) };
+                Cache.save("logiscool/lesson/" + id + "/" + index, plan);
+                Cache.prune("logiscool/lesson/", 80);
                 done(plan);
             }, quiet);
         }, quiet);
@@ -394,22 +384,22 @@ Rectangle {
         sections = plan.sections;
         if (view !== "lesson") lastView = view;
         view = "lesson";
-        lessonPage.contentY = 0;
+        lessonPage.toTop();
     }
 
     // A saved plan shows at once; the fresh one replaces it when it arrives.
     function openLesson(id, label, index) {
         courseLabel = label;
         openingKey = id + "/" + index;
-        var saved = cacheGet("lessons", openingKey);
-        if (saved) showLesson(id, index, saved);
-        status = saved ? "Mentett óravázlat (" + savedAt(saved.time) + "), frissítés…" : "Óra betöltése…";
+        var saved = Cache.load("logiscool/lesson/" + openingKey);
+        if (saved) showLesson(id, index, saved.value);
+        status = saved ? "Frissítés… · mentett adat: " + Cache.when(saved.saved) : "Óra betöltése…";
         fetchLesson(id, index, function(plan, err) {
             if (openingKey !== id + "/" + index) return;   // another lesson was opened meanwhile
             if (plan) {
                 showLesson(id, index, plan);
                 status = plan.sections.length ? "" : "Az óravázlat üres.";
-            } else if (saved) status = "Nincs kapcsolat, a " + savedAt(saved.time) + "-kor mentett óravázlat látszik.";
+            } else if (saved) failSaved(err, saved.saved);
             else { fail(err); return; }
             if (!lessonList.length || courseTypeId !== id) loadLessonList(id, function() {});
         });
@@ -431,6 +421,12 @@ Rectangle {
         openLesson(e.courseTypeId, e.title + " · " + L.prettySubject(e.subject), e.lesson);
     }
 
+    function refresh() {
+        if (view === "timetable") loadTimetable();
+        else if (view === "lesson") openLesson(courseTypeId, courseLabel, lessonIndex);
+        else openBrowse(true);
+    }
+
     Component.onCompleted: {
         if (icsUrl !== "") loadTimetable(); else openBrowse();
     }
@@ -438,122 +434,80 @@ Rectangle {
     // The timetable refreshes itself while the app stays open.
     Timer { interval: 30 * 60 * 1000; repeat: true; running: root.icsUrl !== ""; onTriggered: root.loadTimetable() }
 
-    // ---------- Toolbar ----------
+    // ---------- Screens ----------
 
-    Rectangle {
-        id: bar
-        anchors { left: parent.left; right: parent.right; top: parent.top }
-        height: 120
+    Header {
+        id: header
         visible: root.view !== "login"
-
-        Row {
-            anchors { left: parent.left; leftMargin: 30; verticalCenter: parent.verticalCenter }
-            spacing: 16
-            PillButton {
-                visible: root.icsUrl !== ""
-                width: 230; height: 80; fontSize: 32
-                label: "Órarend"; selected: root.view === "timetable"
-                onClicked: { root.view = "timetable"; root.status = ""; }
-            }
-            PillButton {
-                width: 230; height: 80; fontSize: 32
-                label: "Tananyag"; selected: root.view === "browse" || root.view === "lesson"
-                onClicked: root.openBrowse()
-            }
+        title: "Logiscool"
+        titleSize: 64
+        status: root.status !== "" ? root.status
+              : store.token !== "" ? "Belépve: " + store.username : "Nincs belépve a MyLogiscoolba"
+        PillButton {
+            visible: root.icsUrl !== ""
+            label: "Órarend"; selected: root.view === "timetable"
+            onClicked: { root.view = "timetable"; root.status = ""; }
         }
-        Row {
-            anchors { right: parent.right; rightMargin: 30; verticalCenter: parent.verticalCenter }
-            spacing: 16
-            PillButton {
-                width: 210; height: 80; fontSize: 30
-                label: "Frissítés"
-                onClicked: {
-                    if (root.view === "timetable") root.loadTimetable();
-                    else if (root.view === "lesson") root.openLesson(root.courseTypeId, root.courseLabel, root.lessonIndex);
-                    else root.openBrowse(true);
-                }
-            }
-            PillButton {
-                width: 200; height: 80; fontSize: 30
-                label: store.token !== "" ? "Kilépés" : "Belépés"
-                onClicked: store.token !== "" ? root.logout() : root.showLogin("")
-            }
-            PillButton {
-                width: 160; height: 80; fontSize: 30
-                label: "Bezár"; onClicked: root.close()
-            }
+        PillButton {
+            label: "Tananyag"; selected: root.view === "browse"
+            onClicked: root.openBrowse(false)
         }
-        Rectangle { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } height: 3; color: "black" }
+        PillButton { label: "Frissítés"; onClicked: root.refresh() }
+        PillButton { label: "Bezár"; onClicked: root.close() }
     }
 
     Item {
         id: content
-        anchors { left: parent.left; right: parent.right; top: bar.bottom; bottom: statusBar.top; margins: 30 }
         visible: root.view !== "login"
+        anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: parent.bottom
+                  leftMargin: Theme.margin; rightMargin: Theme.margin; bottomMargin: Theme.margin; topMargin: Theme.gap }
 
         // ----- Timetable -----
-        ListView {
-            id: timetable
+        Pager {
             anchors.fill: parent
             visible: root.view === "timetable"
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
-            model: root.days
-            spacing: 24
-            delegate: Column {
-                width: timetable.width
-                spacing: 8
+            items: root.timetableRows()
+            rowHeight: 150
+            perPage: Math.max(1, Math.floor((height - Theme.buttonHeight - Theme.gap) / rowHeight))
+            delegate: Item {
                 Label {
-                    text: {
-                        var d = modelData.date, today = new Date();
-                        var t = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-                        var diff = Math.round((d - t) / 86400000);
-                        var name = diff === 0 ? "Ma" : diff === 1 ? "Holnap" : Qt.locale("hu_HU").dayName(d.getDay());
-                        return name.charAt(0).toUpperCase() + name.slice(1) + ", " + Qt.locale("hu_HU").toString(d, "MMMM d.");
-                    }
-                    font.pixelSize: 38; font.bold: true
+                    visible: row.day !== undefined
+                    anchors.bottom: parent.bottom; anchors.bottomMargin: 18
+                    text: row.day !== undefined ? root.dayLabel(row.day) : ""
+                    font.pixelSize: Theme.headingSize; font.weight: Font.Bold
                 }
-                Repeater {
-                    model: modelData.events
-                    Rectangle {
-                        width: timetable.width
-                        height: row.height + 30
-                        radius: 16
-                        border { width: 3; color: "black" }
-                        Row {
-                            id: row
-                            x: 24; y: 15
-                            spacing: 30
-                            Label {
-                                width: 230
-                                text: Qt.formatTime(modelData.start, "HH:mm") + "–" + Qt.formatTime(modelData.end, "HH:mm")
-                                font.pixelSize: 34; font.bold: true
-                            }
-                            Column {
-                                width: timetable.width - 330
-                                Label { width: parent.width; text: modelData.title; font.pixelSize: 34; elide: Text.ElideRight }
-                                Label {
-                                    width: parent.width; wrapMode: Text.WordWrap; color: "#333"
-                                    font.pixelSize: 28
-                                    text: [L.prettySubject(modelData.subject),
-                                           modelData.lesson !== null ? modelData.lesson + ". óra" : "",
-                                           modelData.room].filter(function(x) { return x; }).join(" · ")
-                                }
-                            }
-                        }
+                Card {
+                    visible: row.event !== undefined
+                    anchors { fill: parent; bottomMargin: 16 }
+                    onClicked: root.openFromTimetable(row.event)
+                    Label {
+                        id: time
+                        x: 28; anchors.verticalCenter: parent.verticalCenter
+                        width: 240
+                        text: row.event ? Qt.formatTime(row.event.start, "HH:mm") + "–" + Qt.formatTime(row.event.end, "HH:mm") : ""
+                        font.weight: Font.Bold
+                    }
+                    Column {
+                        anchors { left: time.right; leftMargin: 20; right: arrow.left; rightMargin: 20; verticalCenter: parent.verticalCenter }
+                        Label { width: parent.width; elide: Text.ElideRight; text: row.event ? row.event.title : ""; font.weight: Font.DemiBold }
                         Label {
-                            anchors { right: parent.right; rightMargin: 24; verticalCenter: parent.verticalCenter }
-                            visible: modelData.courseTypeId !== "" && modelData.lesson !== null
-                            text: "›"; font.pixelSize: 60
+                            width: parent.width; elide: Text.ElideRight
+                            font.pixelSize: Theme.smallSize
+                            text: row.event ? [L.prettySubject(row.event.subject),
+                                               row.event.lesson !== null ? row.event.lesson + ". óra" : "",
+                                               row.event.room].filter(function(x) { return x; }).join(" · ") : ""
                         }
-                        MouseArea { anchors.fill: parent; onClicked: root.openFromTimetable(modelData) }
+                    }
+                    Label {
+                        id: arrow
+                        anchors { right: parent.right; rightMargin: 28; verticalCenter: parent.verticalCenter }
+                        text: "›"; font.pixelSize: 56
                     }
                 }
             }
             Label {
                 visible: root.days.length === 0 && root.timetableLoaded !== null
                 text: "A következő három hétben nincs órád."
-                font.pixelSize: 34
             }
         }
 
@@ -565,42 +519,39 @@ Rectangle {
             Row {
                 id: crumbs
                 spacing: 24
-                height: 90
+                height: Theme.buttonHeight
                 PillButton {
                     visible: root.levels.length > 1
-                    width: 180; height: 80; fontSize: 32
                     label: "‹ Vissza"; onClicked: root.back()
                 }
                 Label {
                     anchors.verticalCenter: parent.verticalCenter
-                    width: content.width - 220
+                    width: content.width - 260
                     elide: Text.ElideLeft
                     text: root.levels.map(function(l) { return l.title; }).join(" › ")
-                    font.pixelSize: 34; font.bold: true
+                    font.pixelSize: Theme.headingSize; font.weight: Font.Bold
                 }
             }
-            ListView {
-                id: list
-                anchors { left: parent.left; right: parent.right; top: crumbs.bottom; topMargin: 16; bottom: parent.bottom }
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                spacing: 14
-                model: root.levels.length ? root.levels[root.levels.length - 1].items : []
-                delegate: Rectangle {
-                    width: list.width
-                    height: col.height + 34
-                    radius: 16
-                    border { width: 3; color: "black" }
+            Pager {
+                anchors { left: parent.left; right: parent.right; top: crumbs.bottom; topMargin: Theme.gap; bottom: parent.bottom }
+                items: root.levels.length ? root.levels[root.levels.length - 1].items : []
+                rowHeight: 140
+                perPage: Math.max(1, Math.floor((height - Theme.buttonHeight - Theme.gap) / rowHeight))
+                delegate: Card {
+                    anchors { fill: parent; bottomMargin: 16 }
+                    onClicked: row.action()
                     Column {
-                        id: col
-                        x: 24; y: 17
-                        width: parent.width - 100
-                        Label { width: parent.width; text: modelData.label; font.pixelSize: 34; wrapMode: Text.WordWrap }
-                        Label { visible: modelData.sub !== ""; text: modelData.sub; font.pixelSize: 26; color: "#333" }
+                        anchors { left: parent.left; leftMargin: 28; right: parent.right; rightMargin: 90; verticalCenter: parent.verticalCenter }
+                        Label { width: parent.width; elide: Text.ElideRight; text: row.label; font.weight: Font.DemiBold }
+                        Label { visible: row.sub !== ""; text: row.sub; font.pixelSize: Theme.smallSize }
                     }
-                    Label { anchors { right: parent.right; rightMargin: 24; verticalCenter: parent.verticalCenter } text: "›"; font.pixelSize: 60 }
-                    MouseArea { anchors.fill: parent; onClicked: modelData.action() }
+                    Label { anchors { right: parent.right; rightMargin: 28; verticalCenter: parent.verticalCenter } text: "›"; font.pixelSize: 56 }
                 }
+            }
+            PillButton {
+                anchors { left: parent.left; bottom: parent.bottom }
+                label: store.token !== "" ? "Kilépés" : "Belépés"
+                onClicked: store.token !== "" ? root.logout() : root.showLogin("")
             }
         }
 
@@ -609,95 +560,48 @@ Rectangle {
             anchors.fill: parent
             visible: root.view === "lesson"
 
-            Item {
+            Column {
                 id: lessonHead
                 width: parent.width
-                height: 180
-                PillButton {
-                    id: backButton
-                    width: 180; height: 80; fontSize: 32
-                    label: "‹ Vissza"; onClicked: root.back()
-                }
-                Row {
-                    anchors.right: parent.right
-                    spacing: 16
-                    PillButton { width: 200; height: 80; fontSize: 30; label: "‹ Előző"; onClicked: root.stepLesson(-1) }
-                    PillButton { width: 240; height: 80; fontSize: 30; label: "Következő ›"; onClicked: root.stepLesson(1) }
-                }
-                Column {
-                    anchors { left: parent.left; right: parent.right; top: backButton.bottom; topMargin: 10 }
-                    Label { width: parent.width; text: root.courseLabel; font.pixelSize: 26; color: "#333"; elide: Text.ElideRight }
-                    Label { width: parent.width; text: root.lessonTitle; font.pixelSize: 40; font.bold: true; elide: Text.ElideRight }
-                }
+                Label { width: parent.width; elide: Text.ElideRight; text: root.courseLabel; font.pixelSize: Theme.smallSize }
+                Label { width: parent.width; elide: Text.ElideRight; text: root.lessonTitle; font.pixelSize: Theme.headingSize; font.weight: Font.Bold }
             }
-            Flickable {
+            PageView {
                 id: lessonPage
-                anchors { left: parent.left; right: parent.right; top: lessonHead.bottom; bottom: pager.top; bottomMargin: 10 }
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                contentHeight: lessonColumn.height
-                Column {
-                    id: lessonColumn
-                    width: lessonPage.width
-                    spacing: 30
-                    Repeater {
-                        model: root.sections
-                        Column {
-                            width: lessonColumn.width
-                            spacing: 10
-                            Rectangle { width: parent.width; height: 3; color: "black" }
-                            Label {
-                                width: parent.width
-                                wrapMode: Text.WordWrap
-                                text: (index + 1) + ". " + (modelData.title || "Lépés") + (modelData.minutes ? "  ·  " + modelData.minutes + " perc" : "")
-                                font.pixelSize: 36; font.bold: true
-                            }
-                            Text {
-                                width: parent.width
-                                visible: modelData.html !== ""
-                                textFormat: Text.RichText
-                                wrapMode: Text.Wrap
-                                text: modelData.html
-                                font.pixelSize: 30
-                                color: "black"
-                                onLinkActivated: function(link) { root.status = "Link (a tableten nem nyitható meg): " + link; }
-                            }
+                anchors { left: parent.left; right: parent.right; top: lessonHead.bottom; topMargin: Theme.gap; bottom: parent.bottom }
+                toolbar: [
+                    PillButton { label: "‹ Vissza"; onClicked: root.back() },
+                    PillButton { label: "Előző óra"; onClicked: root.stepLesson(-1) },
+                    PillButton { label: "Következő óra"; onClicked: root.stepLesson(1) }
+                ]
+                Repeater {
+                    model: root.sections
+                    Column {
+                        width: lessonPage.width
+                        spacing: 10
+                        Rectangle { width: parent.width; height: Theme.line; color: Theme.ink }
+                        Label {
+                            width: parent.width
+                            wrapMode: Text.WordWrap
+                            text: (index + 1) + ". " + (modelData.title || "Lépés") + (modelData.minutes ? "  ·  " + modelData.minutes + " perc" : "")
+                            font.pixelSize: 38; font.weight: Font.Bold
+                        }
+                        Label {
+                            width: parent.width
+                            visible: modelData.html !== ""
+                            textFormat: Text.RichText
+                            wrapMode: Text.Wrap
+                            text: modelData.html
+                            onLinkActivated: function(link) { root.status = "Link (a tableten nem nyitható meg): " + link; }
                         }
                     }
                 }
             }
-            // Whole-page jumps: scrolling by finger smears on e-ink.
-            Row {
-                id: pager
-                anchors { bottom: parent.bottom; horizontalCenter: parent.horizontalCenter }
-                spacing: 30
-                PillButton {
-                    width: 260; height: 80; fontSize: 30; label: "▲ Lapozás"
-                    onClicked: lessonPage.contentY = Math.max(0, lessonPage.contentY - lessonPage.height * 0.9)
-                }
-                PillButton {
-                    width: 260; height: 80; fontSize: 30; label: "Lapozás ▼"
-                    onClicked: lessonPage.contentY = Math.max(0, Math.min(lessonPage.contentHeight - lessonPage.height, lessonPage.contentY + lessonPage.height * 0.9))
-                }
-            }
-        }
-    }
-
-    Rectangle {
-        id: statusBar
-        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-        height: root.view === "login" ? 0 : 70
-        visible: root.view !== "login"
-        Rectangle { width: parent.width; height: 2; color: "black" }
-        Label {
-            anchors { left: parent.left; leftMargin: 30; right: parent.right; rightMargin: 30; verticalCenter: parent.verticalCenter }
-            text: root.status !== "" ? root.status : (store.token !== "" ? "Belépve: " + store.username : "Nem vagy belépve")
-            font.pixelSize: 26; elide: Text.ElideRight
         }
     }
 
     LoginPage {
-        anchors { fill: parent; margins: 40 }
+        anchors { fill: parent; margins: Theme.margin }
         visible: root.view === "login"
         message: root.loginMessage
         busy: root.loginBusy

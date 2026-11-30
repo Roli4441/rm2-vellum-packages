@@ -1,16 +1,16 @@
 # Logiscool – tananyag és órarend a reMarkable 2-n
 
-AppLoad app (xovi), backend nélkül. A tablet maga beszél a Logiscoollal.
+AppLoad app (xovi), backend nélkül. A tablet maga beszél a Logiscoollal. A kinézet a közös `design/` (lásd `design/README.md`).
 
 - **Órarend**: a trainer saját naptár-feedje (dashboard.logiscool.com ICS), a következő 3 hét. Egy órára bökve megnyílik annak az órának az óravázlata.
 - **Tananyag**: a MyLogiscool tananyaga (api.prod.scoolcode.com): tananyag › tantárgy › kurzus › óra › óravázlat (lépések, perc, szöveg, képek, kód).
 - **Belépés** a tableten, saját billentyűzettel, a MyLogiscool felhasználónévvel és jelszóval (oauth.scoolcode.com). Ha a „Jelszó megjegyzése” be van pipálva, a jelszó a tableten marad (`/home/root/.config/logiscool-app.ini`), és lejárt tokennél az app magától újra belép. Kilépéskor a jelszó törlődik.
-- **Mentett adatok:** az órarend, a tananyaglista, az óralisták és minden megnyitott óravázlat elmentődik (`/home/root/.config/logiscool-cache.ini`, a legutóbbi 80 óra). Wifi nélkül, vagy amíg frissít, ezek látszanak. Az órarend letöltésekor a következő hét óráinak vázlatát is előre letölti, ha be vagy lépve. (LocalStorage nem jó: a tablet Qt-jában nincs SQLite driver.)
+- **Mentett adatok:** a közös `design/ui/Cache.js`-sel. Az órarend, a tananyaglista, az óralisták és a megnyitott óravázlatok (a legutóbbi 80) elmentődnek. Nyitáskor azonnal ezek látszanak, a frissítés csak lecseréli őket. Net nélkül az állapotsor: „Hiba: … · mentett adat: 07:12”. Az órarend letöltésekor a következő hét óráinak vázlatát is előre letölti, ha be vagy lépve.
 
 ## Build és telepítés
 
 ```
-python app/build.py https://dashboard.logiscool.com/d/calendar/<...>   # ICS nélkül csak Tananyag fül
+python app/build.py https://dashboard.logiscool.com/d/calendar/<...>   # ICS nélkül csak Tananyag fül; a ../design/appbuild.py-t használja
 scp -r app/dist/logiscool remarkable:/home/root/xovi/exthome/appload/
 ```
 AppLoad menüben „Reload”. Az `app/dist/` a titkos naptár-URL-t tartalmazza, ne commitold.
