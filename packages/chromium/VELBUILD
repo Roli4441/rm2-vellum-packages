@@ -34,7 +34,8 @@ package() {
 	install -Dm755 "$srcdir"/osk.py "$appdir"/osk.py
 	install -Dm644 "$srcdir"/Outfit-Regular.ttf "$appdir"/fonts/Outfit-Regular.ttf
 	install -Dm644 "$srcdir"/Outfit-SemiBold.ttf "$appdir"/fonts/Outfit-SemiBold.ttf
-	install -Dm644 "$srcdir"/OFL.txt 		"$pkgdir"/home/root/.vellum/licenses/$pkgname/OFL-Outfit.txt
+	install -Dm644 "$srcdir"/OFL.txt \
+		"$pkgdir"/home/root/.vellum/licenses/$pkgname/OFL-Outfit.txt
 }
 
 postinstall() {
@@ -54,10 +55,13 @@ postinstall() {
 	chroot "$chroot" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin \
 		DEBIAN_FRONTEND=noninteractive /bin/sh -c \
 		"apt-get update -qq && apt-get install -y --no-install-recommends \
-		chromium chromium-sandbox fonts-dejavu-core tigervnc-standalone-server \n		python3-tk xdotool x11-xkb-utils &&
+		chromium chromium-sandbox fonts-dejavu-core tigervnc-standalone-server \
+		python3-tk xdotool x11-xkb-utils &&
 		(id browser >/dev/null 2>&1 || useradd -m -s /usr/sbin/nologin browser)"
-	install -Dm755 "$appdir"/osk.py "$chroot"/usr/local/bin/rm-osk
-	install -d "$chroot"/usr/local/share/fonts
+	# A tablet busyboxában nincs "install", ezért cp és chmod.
+	cp "$appdir"/osk.py "$chroot"/usr/local/bin/rm-osk
+	chmod 755 "$chroot"/usr/local/bin/rm-osk
+	mkdir -p "$chroot"/usr/local/share/fonts
 	cp "$appdir"/fonts/*.ttf "$chroot"/usr/local/share/fonts/
 	chroot "$chroot" fc-cache -f >/dev/null 2>&1
 	cp "$chroot"/usr/share/icons/hicolor/128x128/apps/chromium.png "$appdir"/icon.png 2>/dev/null
@@ -66,7 +70,8 @@ postinstall() {
 }
 
 postdeinstall() {
-	rm -f /home/root/xovi/exthome/appload/chromium/icon.png 		/home/root/.local/share/debian/usr/local/bin/rm-osk
+	rm -f /home/root/xovi/exthome/appload/chromium/icon.png \
+		/home/root/.local/share/debian/usr/local/bin/rm-osk
 	if [ "$VELLUM_PURGE" = "1" ]; then
 		rm -rf /home/root/.local/share/debian/home/browser/.config/rm-chromium
 	fi

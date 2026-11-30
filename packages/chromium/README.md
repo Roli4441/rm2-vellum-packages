@@ -33,7 +33,7 @@ jelpanellel (`?123`: jelek, nyilak, Esc, Tab). Összecsukva csak egy kis
 hogy ne takarjon ki semmit. Shift egyszer: egy nagybetű, kétszer: nagybetűs zár.
 
 A leütéseket az `xdotool` küldi XTesttel, az X kiosztása `setxkbmap hu`, így
-az ékezetes nagybetűk is helyesek. Tesztelve a tableten: `ÁrvízŐŰÉÓyz !#{€@\|~^`"<§°„…`.
+az ékezetes nagybetűk is helyesek. Tesztelve a tableten: ``ÁrvízŐŰÉÓyz !#{€@\|~^`"<§°„…``.
 
 ## Korlátok
 
