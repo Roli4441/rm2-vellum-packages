@@ -31,7 +31,8 @@ Window {
         a.listState = load("state.json")[0].contents
         a.options = {
             models: [{ id: "claude-fable-5-2", name: "Claude Fable 5.2" }, { id: "claude-opus-5-5", name: "Claude Opus 5.5" }],
-            projects: [{ uuid: "p1", name: "SZBI Diákönkormányzat" }],
+            projects: [{ uuid: "p1", name: "SZBI Diákönkormányzat" }, { uuid: "p2", name: "Történelem érettségi" },
+                       { uuid: "p3", name: "reMarkable appok" }, { uuid: "p4", name: "Fizika házi" }],
             model: "claude-opus-5-5", project: "",
             usage: "5 óra: 4% (00:49-ig) · Hét: 25% (11-28 04:59-ig)"
         }
@@ -78,6 +79,12 @@ Window {
             a.draft = { conversation: "", text: "Mi a különbség az\nidőjárás és az éghajlat között?", strokes: [], pdfs: [] }
             a.screen = "compose"
             find(a, i => i.typing !== undefined && i.ownChange !== undefined).typing = true
+        }],
+        ["compose-project-menu", a => {
+            a.openId = ""
+            a.draft = { conversation: "", text: "", strokes: [], pdfs: [] }
+            a.screen = "compose"
+            find(a, i => i.menu !== undefined && i.menuPicker !== undefined).menu = 1
         }],
         ["library", a => {
             a.draft = { conversation: "c1", text: "", strokes: [], pdfs: [{ id: "d2", name: "Fizika feladatgyűjtemény" }] }
@@ -147,6 +154,7 @@ Window {
             }
             win.reset(a)
             a.screen = "list"
+            find(a, i => i.menu !== undefined && i.menuPicker !== undefined).menu = -1
             shot[1](a)
             const last = step === shots.length - 1
             const out = Qt.application.arguments[Qt.application.arguments.length - 1]
