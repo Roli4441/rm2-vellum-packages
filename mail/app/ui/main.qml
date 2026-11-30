@@ -1,13 +1,9 @@
 import QtQuick 2.15
+import "Theme.js" as Theme
 
 // AppLoad frontend: reads the rm-mail feed on the VM. FEED_URL is filled in by build.py.
-Rectangle {
+AppWindow {
     id: root
-    anchors.fill: parent
-    color: "white"
-
-    signal close
-    function unloading() {}
 
     readonly property string feedUrl: "@FEED_URL@"
     property var messages: []
@@ -76,117 +72,104 @@ Rectangle {
 
     Component.onCompleted: refresh()
 
-    // Toolbar
-    Rectangle {
-        id: bar
-        anchors { left: parent.left; right: parent.right; top: parent.top }
-        height: 110
-        color: "white"
+    Header {
+        id: header
+        title: root.current ? "Levél" : "Levelek"
+        status: root.current && root.status === "" ? root.current.accountName : root.status
 
-        Row {
-            anchors { left: parent.left; leftMargin: 30; verticalCenter: parent.verticalCenter }
-            spacing: 20
-            Button { label: root.current ? "‹ Vissza" : "Frissítés"; onClicked: { if (root.current) root.current = null; else root.refresh(); } }
+        PillButton { width: 240; visible: !root.current; label: "Frissítés"; onClicked: root.refresh() }
+        PillButton { width: 200; visible: root.current !== null; label: "Vissza"; onClicked: root.current = null }
+        PillButton { width: 180; label: "Bezár"; onClicked: root.close() }
+    }
+
+    Item {
+        anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: parent.bottom }
+        anchors { leftMargin: Theme.margin; rightMargin: Theme.margin; topMargin: 32; bottomMargin: 40 }
+
+        // Inbox
+        Pager {
+            anchors.fill: parent
+            visible: !root.current
+            items: root.messages
+            perPage: 8
+            rowHeight: 176
+            delegate: Item {
+                Card {
+                    anchors { fill: parent; bottomMargin: 16 }
+                    onClicked: root.open(row)
+                    Rectangle {
+                        id: dot
+                        anchors { left: parent.left; leftMargin: 28; verticalCenter: sender.verticalCenter }
+                        width: row.unread ? 16 : 0; height: 16; radius: 8
+                        color: Theme.ink
+                    }
+                    Label {
+                        id: sender
+                        anchors { left: dot.right; leftMargin: row.unread ? 12 : 0; right: when.left; rightMargin: 20; top: parent.top; topMargin: 16 }
+                        text: row.from
+                        font.pixelSize: 34
+                        font.weight: row.unread ? Font.DemiBold : Font.Normal
+                        elide: Text.ElideRight
+                    }
+                    Label {
+                        id: when
+                        anchors { right: parent.right; rightMargin: 28; top: sender.top }
+                        text: root.shortDate(row.date)
+                        font.pixelSize: 28
+                    }
+                    Label {
+                        anchors { left: parent.left; leftMargin: 28; right: parent.right; rightMargin: 28; top: sender.bottom; topMargin: 6 }
+                        text: row.subject
+                        font.pixelSize: 30
+                        elide: Text.ElideRight
+                    }
+                    Label {
+                        anchors { left: parent.left; leftMargin: 28; right: parent.right; rightMargin: 28; bottom: parent.bottom; bottomMargin: 12 }
+                        text: row.accountName
+                        font.pixelSize: 22
+                        elide: Text.ElideRight
+                    }
+                }
+            }
         }
-        Text {
+        Label {
             anchors.centerIn: parent
-            text: root.current ? "" : "Levelek"
-            font.pixelSize: 44; font.bold: true
+            visible: !root.current && root.messages.length === 0
+            text: "Nincs megjeleníthető levél."
+            font.pixelSize: 36
         }
-        Button {
-            anchors { right: parent.right; rightMargin: 30; verticalCenter: parent.verticalCenter }
-            label: "Bezár"; onClicked: root.close()
-        }
-        Rectangle { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } height: 3; color: "black" }
-    }
 
-    Text {
-        id: statusLine
-        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 20 }
-        text: root.status
-        visible: text !== ""
-        font.pixelSize: 26; color: "#444"; wrapMode: Text.Wrap
-    }
+        // One message
+        PageView {
+            id: reader
+            anchors.fill: parent
+            visible: root.current !== null
+            spacing: 12
+            onVisibleChanged: toTop()
 
-    // Inbox list
-    ListView {
-        id: list
-        visible: !root.current
-        anchors { left: parent.left; right: parent.right; top: bar.bottom; bottom: statusLine.top; margins: 20 }
-        clip: true
-        model: root.messages
-        boundsBehavior: Flickable.StopAtBounds
-        delegate: Item {
-            width: list.width
-            height: 150
-            MouseArea { anchors.fill: parent; onClicked: root.open(modelData) }
-            Text {
-                id: sender
-                anchors { left: parent.left; right: when.left; top: parent.top; topMargin: 18; rightMargin: 20 }
-                text: (modelData.unread ? "● " : "") + modelData.from
-                font.pixelSize: 34; font.bold: modelData.unread; elide: Text.ElideRight
+            Label {
+                width: parent.width
+                text: root.current ? root.current.subject : ""
+                font.pixelSize: Theme.headingSize; font.weight: Font.Bold
+                wrapMode: Text.Wrap
             }
-            Text {
-                id: when
-                anchors { right: parent.right; top: sender.top }
-                text: root.shortDate(modelData.date)
-                font.pixelSize: 28
-            }
-            Text {
-                anchors { left: parent.left; right: parent.right; top: sender.bottom; topMargin: 8 }
-                text: modelData.subject
-                font.pixelSize: 30; elide: Text.ElideRight
-            }
-            Text {
-                anchors { left: parent.left; right: parent.right; bottom: line.top; bottomMargin: 10 }
-                text: modelData.accountName
-                font.pixelSize: 22; color: "#555"; elide: Text.ElideRight
-            }
-            Rectangle { id: line; anchors { left: parent.left; right: parent.right; bottom: parent.bottom } height: 1; color: "#888" }
-        }
-    }
-
-    // Message view
-    Flickable {
-        id: reader
-        visible: root.current !== null
-        anchors { left: parent.left; right: parent.right; top: bar.bottom; bottom: statusLine.top; margins: 40 }
-        clip: true
-        contentHeight: body.y + body.height
-        boundsBehavior: Flickable.StopAtBounds
-        onVisibleChanged: contentY = 0
-
-        Column {
-            id: head
-            width: reader.width
-            spacing: 8
-            Text { width: parent.width; text: root.current ? root.current.subject : ""; font.pixelSize: 40; font.bold: true; wrapMode: Text.Wrap }
-            Text { width: parent.width; text: root.current ? root.current.from : ""; font.pixelSize: 28; wrapMode: Text.Wrap }
-            Text { width: parent.width; text: root.current ? root.current.date + " · " + root.current.accountName : ""; font.pixelSize: 24; color: "#555"; wrapMode: Text.Wrap }
-            Text {
+            Label { width: parent.width; text: root.current ? root.current.from : ""; font.pixelSize: 30; wrapMode: Text.Wrap }
+            Label { width: parent.width; text: root.current ? root.current.date : ""; font.pixelSize: Theme.smallSize; wrapMode: Text.Wrap }
+            Label {
                 width: parent.width
                 visible: !!(root.current && root.current.attachments && root.current.attachments.length > 0)
-                text: root.current ? "Mellékletek: " + root.current.attachments.join(", ") : ""
-                font.pixelSize: 24; wrapMode: Text.Wrap
+                text: root.current && root.current.attachments ? "Mellékletek: " + root.current.attachments.join(", ") : ""
+                font.pixelSize: Theme.smallSize; wrapMode: Text.Wrap
             }
-            Rectangle { width: parent.width; height: 2; color: "black" }
+            Item { width: 1; height: 8 }
+            Rectangle { width: parent.width * 0.3; height: Theme.line; color: Theme.ink }
+            Item { width: 1; height: 16 }
+            Label {
+                width: parent.width
+                text: root.current ? root.current.body : ""
+                textFormat: Text.PlainText
+                font.pixelSize: Theme.bodySize; wrapMode: Text.Wrap; lineHeight: 1.25
+            }
         }
-        Text {
-            id: body
-            y: head.height + 24
-            width: reader.width
-            text: root.current ? root.current.body : ""
-            textFormat: Text.PlainText
-            font.pixelSize: 30; wrapMode: Text.Wrap; lineHeight: 1.2
-        }
-    }
-
-    component Button: Rectangle {
-        property alias label: caption.text
-        signal clicked
-        width: caption.width + 50; height: 70
-        border { width: 3; color: "black" } radius: 10
-        Text { id: caption; anchors.centerIn: parent; font.pixelSize: 30 }
-        MouseArea { anchors.fill: parent; onClicked: parent.clicked() }
     }
 }
