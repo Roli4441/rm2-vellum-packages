@@ -1,0 +1,15 @@
+[Unit]
+Description=SSH tunnel: the VM's 127.0.0.1:1080 reaches the tablet's SOCKS proxy
+After=rm-socks.service
+Wants=rm-socks.service
+
+[Service]
+# -N no command, -K 30 keepalive (a sleeping tablet's dead link is noticed),
+# -R the VM listens on 127.0.0.1:1080 and forwards to this tablet's proxy.
+# VM_HOST: the VM's host name, replace it when installing.
+ExecStart=/usr/bin/ssh -i /home/root/rm-messenger-tunnel/id_tunnel -N -K 30 -I 120 -R 127.0.0.1:1080:127.0.0.1:1080 rmtunnel@VM_HOST
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

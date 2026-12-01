@@ -1,0 +1,24 @@
+[Unit]
+Description=Facebook Messenger feed for the reMarkable Messenger app
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/opt/rm-messenger/rm-messenger
+EnvironmentFile=/etc/rm-messenger.env
+Environment=GOMEMLIMIT=120MiB
+DynamicUser=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+StateDirectory=rm-messenger
+StateDirectoryMode=0700
+# The database holds session cookies and E2EE keys: owner-only files, including -wal/-shm and pictures.
+UMask=0077
+NoNewPrivileges=yes
+Restart=on-failure
+RestartSec=10
+MemoryMax=200M
+
+[Install]
+WantedBy=multi-user.target
