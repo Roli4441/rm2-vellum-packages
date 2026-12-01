@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"time"
 )
 
 // AppLoad frame: an 8-byte header packet (msg_type, length, little-endian on
@@ -86,4 +87,16 @@ func (f *frontendConn) send(msgType uint32, contents string) error {
 	}
 	_, err := f.conn.Write([]byte(contents))
 	return err
+}
+
+// waitClosed reads and drops whatever still comes until AppLoad closes the
+// socket (a read error, EOF included), or until limit passes.
+func (f *frontendConn) waitClosed(limit time.Duration) {
+	_ = f.conn.SetReadDeadline(time.Now().Add(limit))
+	buf := make([]byte, 512)
+	for {
+		if _, err := f.conn.Read(buf); err != nil {
+			return
+		}
+	}
 }
