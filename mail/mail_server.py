@@ -24,7 +24,6 @@ Env:
 """
 
 import email
-import email.header
 import email.policy
 import email.utils
 import hmac
@@ -77,10 +76,20 @@ def describe(exc):
     return arg.decode(errors="replace") if isinstance(arg, bytes) else str(arg)
 
 
-def decode_header(value):
-    if not value:
+def header(msg, name):
+    """A header as text. Never raises: one badly encoded header must not break the list."""
+    try:
+        value = msg.get(name)
+    except Exception:  # the email package raises many kinds of errors on broken headers
         return ""
-    return str(email.header.make_header(email.header.decode_header(value))).strip()
+    return str(value).strip() if value is not None else ""
+
+
+def header_date(msg):
+    try:
+        return int(email.utils.parsedate_to_datetime(header(msg, "Date")).timestamp())
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return 0
 
 
 # ---------------------------------------------------------------- IMAP accounts
@@ -108,24 +117,24 @@ def list_account(index, user, password):
         conn.logout()
 
     messages = []
-    for row in rows:
+    for i, row in enumerate(rows):
         if not isinstance(row, tuple):
             continue
-        meta = row[0].decode()
-        uid = re.search(r"UID (\d+)", meta).group(1)
-        hdr = email.message_from_bytes(row[1])
-        name, addr = email.utils.parseaddr(decode_header(hdr.get("From")))
-        try:
-            ts = email.utils.parsedate_to_datetime(hdr.get("Date")).timestamp()
-        except (TypeError, ValueError):
-            ts = 0
+        # FLAGS can come before or after the header literal, so look at both parts.
+        tail = rows[i + 1] if i + 1 < len(rows) and isinstance(rows[i + 1], bytes) else b""
+        meta = (row[0] + b" " + tail).decode(errors="replace")
+        uid = re.search(r"UID (\d+)", meta)
+        if not uid:
+            continue
+        hdr = email.message_from_bytes(row[1], policy=email.policy.default)
+        name, addr = email.utils.parseaddr(header(hdr, "From"))
         messages.append({
             "account": str(index),
             "accountName": user,
-            "uid": uid,
-            "from": name or addr,
-            "subject": decode_header(hdr.get("Subject")) or "(nincs tárgy)",
-            "date": int(ts),
+            "uid": uid.group(1),
+            "from": name or addr or "(ismeretlen feladó)",
+            "subject": header(hdr, "Subject") or "(nincs tárgy)",
+            "date": header_date(hdr),
             "unread": "\\Seen" not in meta,
         })
     return messages
@@ -139,7 +148,7 @@ def imap_inbox():
         for i, (user, password) in enumerate(ACCOUNTS):
             try:
                 messages += list_account(i, user, password)
-            except (imaplib.IMAP4.error, OSError) as exc:
+            except Exception as exc:  # one broken account must not hide the others
                 errors.append(f"{user}: {describe(exc)}")
         data = (messages, errors)
         if not errors:
@@ -179,13 +188,24 @@ def html_to_text(markup):
     return re.sub(r"\n\s*\n\s*\n+", "\n\n", text).strip()
 
 
+def part_text(part):
+    try:
+        return part.get_content()
+    except (LookupError, ValueError, AssertionError):  # unknown or lying charset
+        payload = part.get_payload(decode=True) or b""
+        return payload.decode("utf-8", errors="replace")
+
+
 def body_text(msg):
-    plain = msg.get_body(preferencelist=("plain",))
+    try:
+        plain = msg.get_body(preferencelist=("plain",))
+        rich = None if plain is not None else msg.get_body(preferencelist=("html",))
+    except Exception:
+        plain = rich = None
     if plain is not None:
-        return plain.get_content().strip()
-    rich = msg.get_body(preferencelist=("html",))
+        return part_text(plain).strip()
     if rich is not None:
-        return html_to_text(rich.get_content())
+        return html_to_text(part_text(rich))
     return ""
 
 
@@ -200,16 +220,19 @@ def imap_message(index, uid):
     if raw is None:
         return None
     msg = email.message_from_bytes(raw, policy=email.policy.default)
-    name, addr = email.utils.parseaddr(str(msg.get("From", "")))
-    attachments = [p.get_filename() for p in msg.iter_attachments() if p.get_filename()]
+    name, addr = email.utils.parseaddr(header(msg, "From"))
+    try:
+        attachments = [p.get_filename() for p in msg.iter_attachments() if p.get_filename()]
+    except Exception:
+        attachments = []
     return {
         "account": str(index),
         "accountName": user,
         "uid": uid,
         "from": f"{name} <{addr}>" if name else addr,
-        "to": str(msg.get("To", "")),
-        "subject": str(msg.get("Subject", "")) or "(nincs tárgy)",
-        "date": str(msg.get("Date", "")),
+        "to": header(msg, "To"),
+        "subject": header(msg, "Subject") or "(nincs tárgy)",
+        "date": header(msg, "Date"),
         "body": body_text(msg)[:MAX_BODY_CHARS],
         "attachments": attachments,
     }
@@ -329,6 +352,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, result)
         except (imaplib.IMAP4.error, OSError) as exc:
             return self.send_json(502, {"error": f"IMAP: {describe(exc)}"})
+        except Exception as exc:
+            # Without this the connection just closes and the tablet only sees "HTTP 0".
+            print(f"GET {'/'.join(route)} failed: {exc!r}", flush=True)
+            return self.send_json(500, {"error": f"szerverhiba: {describe(exc)}"})
         return self.send_json(404, {"error": "not found"})
 
     def do_POST(self):
