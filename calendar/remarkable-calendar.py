@@ -3,20 +3,27 @@
 remarkable-calendar: ICS calendar suspend screen for reMarkable 2.
 Pure Python 3 — zero external dependencies.
 
-Generates a 1404x1872 grayscale PNG from an ICS feed and saves it
-as the device's suspended.png sleep screen.
+Generates a 1404x1872 grayscale PNG from a CalDAV server (e.g. Nextcloud,
+every calendar of the account) and/or an ICS feed and saves it as the
+device's suspended.png sleep screen.
 """
 
+import base64
 import configparser
+import json
 import ctypes
 import ctypes.util
 import datetime
+import math
 import os
+import time
 import re
 import ssl
 import struct
 import sys
+import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 import zlib
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -67,11 +74,71 @@ class Image:
     def hline(self, x, y, length, v, thick=1):
         self.rect(x, y, length, thick, v)
 
-    def circle(self, cx, cy, r, v):
-        for dy in range(-r, r + 1):
-            for dx in range(-r, r + 1):
-                if dx * dx + dy * dy <= r * r:
-                    self.pixel(cx + dx, cy + dy, v)
+    def blend(self, x, y, v, a):
+        """Mix colour v into pixel (x, y) with coverage a (0..1)."""
+        if a <= 0 or not (0 <= x < self.w and 0 <= y < self.h):
+            return
+        i = y * self.w + x
+        self.px[i] = v if a >= 1 else int(self.px[i] * (1 - a) + v * a)
+
+    def disc(self, cx, cy, r, v):
+        """Anti-aliased filled circle."""
+        for y in range(int(cy - r - 1), int(cy + r + 2)):
+            for x in range(int(cx - r - 1), int(cx + r + 2)):
+                d = math.hypot(x + 0.5 - cx, y + 0.5 - cy)
+                self.blend(x, y, v, min(1.0, r + 0.5 - d))
+
+    def ellipse(self, cx, cy, rx, ry, v):
+        """Anti-aliased filled ellipse (approximate edge coverage)."""
+        rm = (rx + ry) / 2.0
+        for y in range(int(cy - ry - 1), int(cy + ry + 2)):
+            for x in range(int(cx - rx - 1), int(cx + rx + 2)):
+                d = math.hypot((x + 0.5 - cx) / rx, (y + 0.5 - cy) / ry)
+                self.blend(x, y, v, min(1.0, (1 - d) * rm + 0.5))
+
+    def polygon(self, pts, v, ss=4):
+        """Filled polygon, ss x ss supersampled for smooth edges."""
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        n = len(pts)
+
+        def inside(px, py):
+            c = False
+            for i in range(n):
+                (x0, y0), (x1, y1) = pts[i], pts[i - 1]
+                if (y0 > py) != (y1 > py) and px < (x1 - x0) * (py - y0) / (y1 - y0) + x0:
+                    c = not c
+            return c
+        for y in range(int(min(ys)), int(max(ys)) + 1):
+            for x in range(int(min(xs)), int(max(xs)) + 1):
+                hits = sum(inside(x + (i + 0.5) / ss, y + (j + 0.5) / ss)
+                           for i in range(ss) for j in range(ss))
+                self.blend(x, y, v, hits / float(ss * ss))
+
+    def arc(self, cx, cy, r, a0, a1, width, v, steps=12):
+        """Thick arc from angle a0 to a1 (degrees, 0 = right, clockwise)."""
+        pts = [(cx + r * math.cos(math.radians(a0 + (a1 - a0) * i / steps)),
+                cy + r * math.sin(math.radians(a0 + (a1 - a0) * i / steps)))
+               for i in range(steps + 1)]
+        for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+            self.line(x0, y0, x1, y1, width, v)
+
+    def round_rect(self, x, y, w, h, r, v):
+        self.rect(x + r, y, w - 2 * r, h, v)
+        self.rect(x, y + r, w, h - 2 * r, v)
+        for cx, cy in ((x + r, y + r), (x + w - r, y + r), (x + r, y + h - r), (x + w - r, y + h - r)):
+            self.disc(cx, cy, r, v)
+
+    def line(self, x0, y0, x1, y1, width, v):
+        """Anti-aliased thick line with round caps."""
+        r = width / 2.0
+        dx, dy = x1 - x0, y1 - y0
+        l2 = dx * dx + dy * dy or 1e-9
+        for y in range(int(min(y0, y1) - r - 1), int(max(y0, y1) + r + 2)):
+            for x in range(int(min(x0, x1) - r - 1), int(max(x0, x1) + r + 2)):
+                px, py = x + 0.5, y + 0.5
+                t = max(0.0, min(1.0, ((px - x0) * dx + (py - y0) * dy) / l2))
+                d = math.hypot(px - x0 - t * dx, py - y0 - t * dy)
+                self.blend(x, y, v, min(1.0, r + 0.5 - d))
 
     def save_png(self, path):
         def chunk(ctype, data):
@@ -86,8 +153,14 @@ class Image:
         idat = chunk(b'IDAT', zlib.compress(bytes(raw), 6))
         iend = chunk(b'IEND', b'')
         os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
-        with open(path, 'wb') as f:
+        # Write next to the target and rename, so the sleep screen is
+        # never a half-written file.
+        tmp = path + ".tmp"
+        with open(tmp, 'wb') as f:
             f.write(sig + ihdr + idat + iend)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -261,7 +334,42 @@ class _FTFaceRec(ctypes.Structure):
         ('size', ctypes.c_void_p), ('charmap', ctypes.c_void_p),
     ]
 
+class _FTVarAxis(ctypes.Structure):
+    _fields_ = [('name', ctypes.c_char_p), ('minimum', ctypes.c_long),
+                ('default', ctypes.c_long), ('maximum', ctypes.c_long),
+                ('tag', ctypes.c_ulong), ('strid', ctypes.c_uint)]
+
+class _FTMMVar(ctypes.Structure):
+    _fields_ = [('num_axis', ctypes.c_uint), ('num_designs', ctypes.c_uint),
+                ('num_namedstyles', ctypes.c_uint),
+                ('axis', ctypes.POINTER(_FTVarAxis)), ('namedstyle', ctypes.c_void_p)]
+
 FT_LOAD_RENDER = 4
+_TAG_WGHT = 0x77676874  # 'wght'
+
+
+def _set_weight(ft, face, weight):
+    """Pick a weight on a variable font (the tablet ships only variable
+    Noto fonts, no separate bold file). No-op for static fonts."""
+    try:
+        ft.FT_Get_MM_Var.argtypes = [ctypes.POINTER(_FTFaceRec),
+                                     ctypes.POINTER(ctypes.POINTER(_FTMMVar))]
+        ft.FT_Set_Var_Design_Coordinates.argtypes = [
+            ctypes.POINTER(_FTFaceRec), ctypes.c_uint, ctypes.POINTER(ctypes.c_long)]
+        mm = ctypes.POINTER(_FTMMVar)()
+        if ft.FT_Get_MM_Var(face, ctypes.byref(mm)) != 0:
+            return
+        n = mm.contents.num_axis
+        coords = (ctypes.c_long * n)()
+        for i in range(n):
+            a = mm.contents.axis[i]
+            if a.tag == _TAG_WGHT:
+                coords[i] = max(a.minimum, min(a.maximum, weight << 16))
+            else:
+                coords[i] = a.default
+        ft.FT_Set_Var_Design_Coordinates(face, n, coords)
+    except Exception:
+        pass
 
 
 class FreetypeFont:
@@ -326,11 +434,13 @@ def _find_font_file():
             for f in files:
                 if f.lower().endswith(('.ttf', '.otf')):
                     found.append(os.path.join(root, f))
-    # prefer regular weight
+    # prefer a regular, proportional (not monospace) font
+    found.sort()
     for pref in preferred:
         for f in found:
             name = os.path.basename(f).lower()
-            if pref in name and 'bold' not in name and 'italic' not in name:
+            if (pref in name and 'bold' not in name and 'italic' not in name
+                    and 'mono' not in name):
                 return f
     # any font
     for f in found:
@@ -354,7 +464,8 @@ def _find_bold_font():
                     found.append(os.path.join(root, f))
     for pref in preferred:
         for f in found:
-            if pref in os.path.basename(f).lower() and 'italic' not in f.lower():
+            name = os.path.basename(f).lower()
+            if pref in name and 'italic' not in name and 'mono' not in name:
                 return f
     return found[0] if found else None
 
@@ -382,12 +493,13 @@ def try_load_freetype():
     return None
 
 
-def make_ft_font(ft, lib_ptr, font_path, size):
-    """Create a FreetypeFont from a font path and size."""
+def make_ft_font(ft, lib_ptr, font_path, size, weight=400):
+    """Create a FreetypeFont from a font path, pixel size and weight."""
     face = ctypes.POINTER(_FTFaceRec)()
     err = ft.FT_New_Face(lib_ptr, font_path.encode(), 0, ctypes.byref(face))
     if err != 0:
         return None
+    _set_weight(ft, face, weight)
     return FreetypeFont(ft, face, size)
 
 
@@ -422,40 +534,59 @@ class BitmapFont:
 # ═══════════════════════════════════════════════════════════════════════
 
 class FontSet:
-    """Provides title, heading, body, small, italic fonts."""
+    """All fonts of the screen: (pixel size, weight, bitmap-fallback scale)."""
+
+    SPEC = {
+        "title":   (92, 700, 6),
+        "date":    (34, 400, 3),
+        "temp":    (80, 600, 5),
+        "heading": (34, 700, 3),
+        "hdate":   (28, 400, 2),
+        "time":    (27, 600, 2),
+        "body":    (30, 500, 3),
+        "small":   (24, 400, 2),
+    }
 
     def __init__(self):
         self.use_ft = False
         result = try_load_freetype()
-        if result:
+        font_path = _find_font_file() if result else None
+        if font_path:
             ft, lib_ptr = result
-            font_path = _find_font_file()
-            bold_path = _find_bold_font() or font_path
-            if font_path:
-                self.title = make_ft_font(ft, lib_ptr, bold_path, 64)
-                self.heading = make_ft_font(ft, lib_ptr, bold_path, 36)
-                self.body = make_ft_font(ft, lib_ptr, font_path, 28)
-                self.time = make_ft_font(ft, lib_ptr, bold_path, 26)
-                self.small = make_ft_font(ft, lib_ptr, font_path, 22)
-                if all([self.title, self.heading, self.body, self.time, self.small]):
-                    self.use_ft = True
-                    print("  Using FreeType: " + font_path)
-                    return
+            bold_path = _find_bold_font()
+            fonts = {}
+            for name, (size, weight, _) in self.SPEC.items():
+                path = bold_path if (weight >= 600 and bold_path) else font_path
+                fonts[name] = make_ft_font(ft, lib_ptr, path, size, weight)
+            if all(fonts.values()):
+                self.__dict__.update(fonts)
+                self.use_ft = True
+                print("  Using FreeType: " + font_path)
+                return
 
         print("  Using bitmap font (FreeType not available)")
-        self.title = BitmapFont(scale=5)
-        self.heading = BitmapFont(scale=3)
-        self.body = BitmapFont(scale=3)
-        self.time = BitmapFont(scale=3)
-        self.small = BitmapFont(scale=2)
+        for name, (_, _, scale) in self.SPEC.items():
+            setattr(self, name, BitmapFont(scale=scale))
 
     def draw(self, font, img, x, y, text, color=BLACK):
+        """Draw text with its top-left at (x, y); returns the width."""
         if self.use_ft:
             # FreeType: y is baseline; adjust from top-left
             baseline_y = y + int(font._size * 0.8)
             return font.draw(img, x, baseline_y, text, color)
         else:
             return font.draw(img, x, y, text, color)
+
+    def put(self, font, img, x, y, text, color=BLACK):
+        return self.draw(font, img, x, y, _sanitize(text, self), color)
+
+    def width(self, font, text):
+        return font.text_width(_sanitize(text, self))
+
+    def put_right(self, font, img, right_x, y, text, color=BLACK):
+        w = self.width(font, text)
+        self.put(font, img, right_x - w, y, text, color)
+        return w
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -487,185 +618,101 @@ def fetch_weather(lat=WEATHER_LAT, lon=WEATHER_LON):
 
 
 def _weather_description(code):
-    """WMO weather code to description."""
+    """WMO weather code to a Hungarian description."""
     table = {
-        0: "Clear sky", 1: "Mainly clear", 2: "Partly cloudy", 3: "Overcast",
-        45: "Foggy", 48: "Icy fog",
-        51: "Light drizzle", 53: "Drizzle", 55: "Heavy drizzle",
-        61: "Light rain", 63: "Rain", 65: "Heavy rain",
-        66: "Freezing rain", 67: "Heavy freezing rain",
-        71: "Light snow", 73: "Snow", 75: "Heavy snow", 77: "Snow grains",
-        80: "Light showers", 81: "Showers", 82: "Heavy showers",
-        85: "Light snow showers", 86: "Heavy snow showers",
-        95: "Thunderstorm", 96: "Thunderstorm w/ hail", 99: "Heavy thunderstorm",
+        0: "Derült", 1: "Többnyire derült", 2: "Részben felhős", 3: "Borult",
+        45: "Köd", 48: "Zúzmarás köd",
+        51: "Gyenge szitálás", 53: "Szitálás", 55: "Erős szitálás",
+        56: "Ónos szitálás", 57: "Ónos szitálás",
+        61: "Gyenge eső", 63: "Eső", 65: "Erős eső",
+        66: "Ónos eső", 67: "Erős ónos eső",
+        71: "Gyenge havazás", 73: "Havazás", 75: "Erős havazás", 77: "Hószemcsék",
+        80: "Gyenge zápor", 81: "Zápor", 82: "Heves zápor",
+        85: "Hózápor", 86: "Erős hózápor",
+        95: "Zivatar", 96: "Zivatar jégesővel", 99: "Heves zivatar",
     }
-    return table.get(code, "Unknown")
+    return table.get(code, "")
 
 
 def _weather_icon_type(code):
-    """WMO code to icon type: sun, partly, cloud, rain, snow, storm."""
+    """WMO code to icon type: sun, partly, cloud, fog, rain, snow, storm."""
     if code <= 1:
         return "sun"
-    elif code <= 2:
+    if code == 2:
         return "partly"
-    elif code <= 3:
+    if code == 3:
         return "cloud"
-    elif code <= 48:
-        return "cloud"  # fog
-    elif code <= 67:
+    if code <= 48:
+        return "fog"
+    if code <= 67 or 80 <= code <= 82:
         return "rain"
-    elif code <= 77:
+    if code <= 86:
         return "snow"
-    elif code <= 82:
-        return "rain"
-    elif code <= 86:
-        return "snow"
-    else:
-        return "storm"
+    return "storm"
 
 
-# ─── Pixel art weather icons ──────────────────────────────────────
-# '#' = dark, '+' = medium gray, '.' = light gray, ' ' = transparent
+# ─── Vector weather icons (anti-aliased) ─────────────────────────
 
-def _draw_weather_icon(img, x, y, icon_type, scale=10):
-    """Draw a weather icon at (x,y) with given scale."""
-    icons = {
-        "sun": [
-            "        ##        ",
-            "    +   ##   +    ",
-            "     +  ##  +     ",
-            "  +   #++++#   +  ",
-            "   + ########+    ",
-            "    +#########+   ",
-            "   ############   ",
-            "  +############+  ",
-            "###+##############",
-            "###+##############",
-            "  +############+  ",
-            "   ############   ",
-            "    +#########+   ",
-            "   + ########+    ",
-            "  +   #++++#   +  ",
-            "     +  ##  +     ",
-            "    +   ##   +    ",
-            "        ##        ",
-        ],
-        "partly": [
-            "          ##        ",
-            "      +   ##   +    ",
-            "       + ++++#      ",
-            "        ######+     ",
-            "       ########     ",
-            "   ##  #########    ",
-            "  ####  ########    ",
-            " ######+########    ",
-            " ####+++.+####      ",
-            "####......+####     ",
-            "###........####     ",
-            "###........####     ",
-            "####......#####     ",
-            " ####+++.######     ",
-            "  #############     ",
-            "   ###########      ",
-            "    #########       ",
-            "                    ",
-        ],
-        "cloud": [
-            "                    ",
-            "       ####         ",
-            "     ########       ",
-            "    ##########      ",
-            "   ###++++#####     ",
-            "   ##......####     ",
-            "  ##........#### #  ",
-            " ###........#######",
-            "####........########",
-            "####........########",
-            "####........########",
-            " ###........####### ",
-            "  ##........####    ",
-            "   ##......####     ",
-            "    ##+++#####      ",
-            "     ########       ",
-            "       ####         ",
-            "                    ",
-        ],
-        "rain": [
-            "       ####         ",
-            "     ########       ",
-            "    ##########      ",
-            "   ############     ",
-            "  ####++++++##### # ",
-            " ####..........#####",
-            "#####..........#####",
-            " ####..........#### ",
-            "  ####++++++#####   ",
-            "   ############     ",
-            "    ##########      ",
-            "     ########       ",
-            "      #  #  #       ",
-            "     #  #  #        ",
-            "      #  #  #       ",
-            "     #  #  #        ",
-            "      #  #          ",
-            "                    ",
-        ],
-        "snow": [
-            "       ####         ",
-            "     ########       ",
-            "    ##########      ",
-            "   ############     ",
-            "  ####++++++##### # ",
-            " ####..........#####",
-            "#####..........#####",
-            " ####..........#### ",
-            "  ####++++++#####   ",
-            "   ############     ",
-            "    ##########      ",
-            "     ########       ",
-            "      +  +  +       ",
-            "    +   +   +       ",
-            "      +  +  +       ",
-            "    +   +   +       ",
-            "      +  +          ",
-            "                    ",
-        ],
-        "storm": [
-            "       ####         ",
-            "     ########       ",
-            "    ##########      ",
-            "   ############     ",
-            "  ####++++++##### # ",
-            " ####..........#####",
-            "#####..........#####",
-            " ####..........#### ",
-            "  ####++++++#####   ",
-            "   ############     ",
-            "    ##########      ",
-            "     #####          ",
-            "        ###         ",
-            "       ##           ",
-            "      #####         ",
-            "        ##          ",
-            "       ##           ",
-            "      ##            ",
-        ],
-    }
-    art = icons.get(icon_type, icons["cloud"])
-    for ri, row in enumerate(art):
-        for ci, ch in enumerate(row):
-            if ch == '#':
-                img.rect(x + ci * scale, y + ri * scale, scale, scale, DGRAY)
-            elif ch == '+':
-                img.rect(x + ci * scale, y + ri * scale, scale, scale, AGRAY)
-            elif ch == '.':
-                img.rect(x + ci * scale, y + ri * scale, scale, scale, MGRAY)
+def _draw_sun(img, cx, cy, r, color):
+    img.disc(cx, cy, r, color)
+    for i in range(8):
+        a = i * math.pi / 4
+        c, s = math.cos(a), math.sin(a)
+        img.line(cx + c * r * 1.45, cy + s * r * 1.45,
+                 cx + c * r * 2.05, cy + s * r * 2.05, max(3, r * 0.28), color)
 
+
+def _draw_cloud(img, x, y, size, color, grow=0.0):
+    """Cloud in the unit box scaled by size; grow > 0 draws a halo."""
+    g = grow * size
+    for cx, cy, r in ((0.30, 0.60, 0.16), (0.49, 0.48, 0.21), (0.69, 0.61, 0.15)):
+        img.disc(x + cx * size, y + cy * size, r * size + g, color)
+    img.rect(x + 0.30 * size, y + 0.60 * size - g,
+             0.39 * size, 0.16 * size + 2 * g, color)
+
+
+def _draw_weather_icon(img, x, y, icon_type, size=130):
+    """Draw a weather icon in the size x size box at (x, y)."""
+    s = size
+    if icon_type == "sun":
+        _draw_sun(img, x + s / 2, y + s / 2, s * 0.2, DGRAY)
+        return
+    if icon_type == "partly":
+        _draw_sun(img, x + s * 0.64, y + s * 0.36, s * 0.14, 140)
+        _draw_cloud(img, x - s * 0.04, y + s * 0.08, s, WHITE, grow=0.035)
+        _draw_cloud(img, x - s * 0.04, y + s * 0.08, s, DGRAY)
+        return
+    if icon_type in ("cloud", "fog"):
+        dy = -0.04 if icon_type == "fog" else 0.0
+        _draw_cloud(img, x, y + dy * s, s, DGRAY)
+        if icon_type == "fog":
+            for fy, x0, x1 in ((0.84, 0.18, 0.74), (0.95, 0.30, 0.86)):
+                img.line(x + x0 * s, y + fy * s, x + x1 * s, y + fy * s, s * 0.045, MGRAY - 40)
+        return
+    # Precipitation: cloud raised, something falling below it
+    _draw_cloud(img, x, y - 0.12 * s, s, DGRAY)
+    if icon_type == "rain":
+        for dx in (0.34, 0.50, 0.66):
+            img.line(x + dx * s, y + 0.74 * s, x + (dx - 0.06) * s, y + 0.92 * s, s * 0.05, AGRAY)
+    elif icon_type == "snow":
+        for dx, dy in ((0.32, 0.76), (0.50, 0.76), (0.68, 0.76), (0.41, 0.92), (0.59, 0.92)):
+            img.disc(x + dx * s, y + dy * s, s * 0.04, AGRAY)
+    else:  # storm
+        pts = ((0.55, 0.66), (0.43, 0.82), (0.56, 0.82), (0.45, 0.98))
+        for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+            img.line(x + ax * s, y + ay * s, x + bx * s, y + by * s, s * 0.055, BLACK)
 
 
 # ═══════════════════════════════════════════════════════════════════════
 # ICS parser
 # ═══════════════════════════════════════════════════════════════════════
+
+# Hosts whose ICS feeds write local wall-clock times with a "Z" (config).
+FAKE_UTC_HOSTS = set()
+# CalDAV calendars (name contains one of these, lower case) that were
+# imported from such a feed and so still carry the fake "Z" times.
+FAKE_UTC_CALENDARS = set()
+
 
 def fetch_ics(url, timeout=30):
     ctx = ssl.create_default_context()
@@ -676,7 +723,102 @@ def fetch_ics(url, timeout=30):
         ctx = ssl._create_unverified_context()
     req = urllib.request.Request(url, headers={"User-Agent": "remarkable-calendar/1.0"})
     with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
-        return resp.read().decode("utf-8", errors="replace")
+        text = resp.read().decode("utf-8", errors="replace")
+    if urllib.parse.urlsplit(url).hostname in FAKE_UTC_HOSTS:
+        text = utc_as_local(text)
+    return text
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# CalDAV (Nextcloud): every calendar of the account
+# ═══════════════════════════════════════════════════════════════════════
+
+_NS = {"d": "DAV:", "c": "urn:ietf:params:xml:ns:caldav",
+       "cs": "http://calendarserver.org/ns/"}
+
+_PROPFIND = b"""<?xml version="1.0" encoding="utf-8"?>
+<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"
+            xmlns:cs="http://calendarserver.org/ns/">
+  <d:prop><d:displayname/><d:resourcetype/>
+    <c:supported-calendar-component-set/><cs:source/></d:prop>
+</d:propfind>"""
+
+# The server expands recurring events itself (RRULE, EXDATE, moved
+# occurrences); the occurrences come back in UTC.
+_REPORT = """<?xml version="1.0" encoding="utf-8"?>
+<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+  <d:prop><c:calendar-data><c:expand start="{s}" end="{e}"/></c:calendar-data></d:prop>
+  <c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT">
+    <c:time-range start="{s}" end="{e}"/>
+  </c:comp-filter></c:comp-filter></c:filter>
+</c:calendar-query>"""
+
+
+def _dav(url, method, auth, body, depth, timeout=30):
+    req = urllib.request.Request(url, data=body, method=method, headers={
+        "Authorization": "Basic " + auth,
+        "Depth": depth,
+        "Content-Type": "application/xml; charset=utf-8",
+        "User-Agent": "remarkable-calendar/1.0",
+    })
+    with urllib.request.urlopen(req, timeout=timeout,
+                                context=ssl.create_default_context()) as resp:
+        return ET.fromstring(resp.read())
+
+
+def fetch_caldav(home_url, user, password, start_date, end_date):
+    """Return the ICS text of every event calendar under home_url
+    (e.g. https://cloud/remote.php/dav/calendars/<user>/) between the dates.
+    Subscribed (webcal) calendars are fetched from their source URL."""
+    auth = base64.b64encode((user + ":" + password).encode()).decode()
+    home_url = home_url.rstrip("/") + "/"
+    s = start_date.strftime("%Y%m%dT000000Z")
+    # One extra day so that late-evening local events still fall in range.
+    e = (end_date + datetime.timedelta(days=2)).strftime("%Y%m%dT000000Z")
+    report = _REPORT.format(s=s, e=e).encode()
+
+    texts = []
+    for resp in _dav(home_url, "PROPFIND", auth, _PROPFIND, "1").findall("d:response", _NS):
+        href = resp.findtext("d:href", "", _NS)
+        prop = resp.find("d:propstat/d:prop", _NS)
+        if prop is None:
+            continue
+        name = prop.findtext("d:displayname", "", _NS) or href
+        rtype = prop.find("d:resourcetype", _NS)
+        url = urllib.parse.urljoin(home_url, href)
+        try:
+            if rtype is not None and rtype.find("cs:subscribed", _NS) is not None:
+                src = prop.findtext("cs:source/d:href", "", _NS)
+                if src:
+                    texts.append(fetch_ics(src.replace("webcal://", "https://", 1)))
+                    print("  calendar: " + name + " (subscription)")
+                continue
+            if rtype is None or rtype.find("c:calendar", _NS) is None:
+                continue
+            comps = prop.find("c:supported-calendar-component-set", _NS)
+            if comps is not None and len(comps) and not any(
+                    c.get("name") == "VEVENT" for c in comps):
+                continue  # task lists etc.
+            n = 0
+            for cd in _dav(url, "REPORT", auth, report, "1").iter(
+                    "{urn:ietf:params:xml:ns:caldav}calendar-data"):
+                if cd.text:
+                    fake = any(k in name.lower() for k in FAKE_UTC_CALENDARS)
+                    texts.append(utc_as_local(cd.text) if fake else cd.text)
+                    n += 1
+            print("  calendar: {} ({} events)".format(name, n))
+        except Exception as ex:
+            # One broken calendar must not blank the whole screen.
+            print("  calendar: {} failed: {}".format(name, ex), file=sys.stderr)
+    return "\n".join(texts)
+
+
+def utc_as_local(ics):
+    """Drop the 'Z' from event times, making them floating (local) times.
+    For feeds such as Logiscool's that write local wall-clock times with a
+    UTC marker: converting those would show every event an hour or two late."""
+    return re.sub(r"(?m)^((?:DTSTART|DTEND|RECURRENCE-ID|EXDATE)[^:\r\n]*:\d{8}T\d{6})Z",
+                  r"\1", ics)
 
 
 def _unfold(text):
@@ -686,9 +828,14 @@ def _unfold(text):
 def _parse_dt(value):
     if ":" in value:
         value = value.rsplit(":", 1)[-1]
-    value = value.strip().rstrip("Z")
+    value = value.strip()
+    utc = value.endswith("Z")
+    value = value.rstrip("Z")
     if "T" in value:
-        return datetime.datetime.strptime(value, "%Y%m%dT%H%M%S")
+        dt = datetime.datetime.strptime(value, "%Y%m%dT%H%M%S")
+        if utc:  # convert to the device's local time (naive)
+            dt = dt.replace(tzinfo=datetime.timezone.utc).astimezone().replace(tzinfo=None)
+        return dt
     if len(value) >= 8:
         return datetime.date(int(value[:4]), int(value[4:6]), int(value[6:8]))
     return None
@@ -788,10 +935,9 @@ def parse_ics(text, start_date, end_date):
             in_ev = False
             if "dtstart" in cur and "summary" in cur:
                 for evt in _expand_recurring(cur, start_date, end_date):
-                    dt = evt["dtstart"]
-                    evt["all_day"] = not isinstance(dt, datetime.datetime)
-                    d = dt.date() if isinstance(dt, datetime.datetime) else dt
-                    if start_date <= d <= end_date:
+                    evt["all_day"] = not isinstance(evt["dtstart"], datetime.datetime)
+                    first, last = _event_days(evt)
+                    if first <= end_date and last >= start_date:
                         events.append(evt)
         elif in_ev:
             if ":" in line:
@@ -848,6 +994,7 @@ def _sanitize(text, fonts=None):
         '\u0151': 'o', '\u0171': 'u', '\u00c1': 'A', '\u00c9': 'E',
         '\u00cd': 'I', '\u00d3': 'O', '\u00d6': 'O', '\u0150': 'O',
         '\u00da': 'U', '\u00dc': 'U', '\u0170': 'U',
+        '\u00b0': 'o', '\u00b7': '-', '\u2212': '-',
     }
     for k, v in replacements.items():
         text = text.replace(k, v)
@@ -855,353 +1002,284 @@ def _sanitize(text, fonts=None):
     return ''.join(c if ord(c) < 128 else '?' for c in text)
 
 
-def _draw_temp(fonts, img, x, y, temp, font, color):
-    """Draw temperature with degree symbol (little circle) + C. Returns total width."""
-    num = "{:.0f}".format(temp)
-    w = fonts.draw(font, img, x, y, num, color)
-    # Draw degree symbol as a small circle
-    if fonts.use_ft:
-        r = max(2, int(font._size * 0.08))
-        cx = x + w + r + 2
-        cy = y + int(font._size * 0.25)
+HU_DAYS = ["Hétfő", "Kedd", "Szerda", "Csütörtök", "Péntek", "Szombat", "Vasárnap"]
+HU_MONTHS = ["január", "február", "március", "április", "május", "június", "július",
+             "augusztus", "szeptember", "október", "november", "december"]
+HU_MONTHS_SHORT = ["jan.", "febr.", "márc.", "ápr.", "máj.", "jún.", "júl.",
+                   "aug.", "szept.", "okt.", "nov.", "dec."]
+HU_COMPASS = ["É", "ÉK", "K", "DK", "D", "DNy", "Ny", "ÉNy"]
+
+
+def _hu_date(d, short=False):
+    """'november 30.' or 'nov. 30.'"""
+    return "{} {}.".format((HU_MONTHS_SHORT if short else HU_MONTHS)[d.month - 1], d.day)
+
+
+def _deg(t):
+    return "{}°".format(int(round(t)))
+
+
+def _event_days(evt):
+    """First and last calendar day an event covers (DTEND is exclusive)."""
+    s, e = evt["dtstart"], evt.get("dtend")
+    if isinstance(s, datetime.datetime):
+        first = s.date()
+        last = (e - datetime.timedelta(seconds=1)).date() \
+            if isinstance(e, datetime.datetime) and e > s else first
     else:
-        r = max(2, font.scale)
-        cx = x + w + r + 2
-        cy = y + r + 2
-    # Draw ring (filled circle minus smaller filled circle)
-    for dy in range(-r - 1, r + 2):
-        for dx in range(-r - 1, r + 2):
-            dist = (dx * dx + dy * dy) ** 0.5
-            if r - 1.5 <= dist <= r + 1:
-                img.pixel(cx + dx, cy + dy, color)
-    w2 = r * 2 + 5
-    w3 = fonts.draw(font, img, x + w + w2, y, "C", color)
-    return w + w2 + w3
+        first = s
+        last = e - datetime.timedelta(days=1) \
+            if isinstance(e, datetime.date) and not isinstance(e, datetime.datetime) and e > s \
+            else first
+    return first, max(first, last)
 
 
-def _draw_sleepy_ghost(img, x, y):
-    """Draw a cute sleeping ghost with zzz. (x, y) = top-left of ghost."""
-    ghost = [
-        "      ########      ",
-        "    ############    ",
-        "   ##############   ",
-        "  ################  ",
-        "  ################  ",
-        "  ###---####---###  ",
-        "  ###---####---###  ",
-        "  ################  ",
-        "  ################  ",
-        "  #####......#####  ",
-        "  ################  ",
-        "  ################  ",
-        "  ################  ",
-        "  ################  ",
-        "  ################  ",
-        "  ################  ",
-        "  ################  ",
-        "  ## ### ## ### ##  ",
-        "   #  ##  ##  ##   ",
-        "    #  #  ##  #    ",
-    ]
-    s = 6  # scale
-    tone_body = DGRAY + 20
-    tone_eye = MGRAY - 10
-    tone_mouth = MGRAY
-    for row_i, row in enumerate(ghost):
-        for col_i, ch in enumerate(row):
-            if ch == '#':
-                img.rect(x + col_i * s, y + row_i * s, s, s, tone_body)
-            elif ch == '-':
-                img.rect(x + col_i * s, y + row_i * s, s, s, tone_eye)
-            elif ch == '.':
-                img.rect(x + col_i * s, y + row_i * s, s, s, tone_mouth)
-
-    # "zzz" floating above the ghost
-    zx = x + 20 * s + 8
-    zy = y - 16
-    _draw_zzz(img, zx, zy, tone_body)
+def _time_label(evt, day):
+    if evt["all_day"]:
+        return "egész nap"
+    s, e = evt["dtstart"], evt.get("dtend")
+    first, last = _event_days(evt)
+    if first < day and last > day:
+        return "egész nap"
+    start = s.strftime("%H:%M") if first == day else "…"
+    if isinstance(e, datetime.datetime) and last == day:
+        return start + " – " + e.strftime("%H:%M")
+    return start + " –" if first == day and last > day else start
 
 
-def _draw_zzz(img, x, y, color):
-    """Draw three z's getting bigger as they float up."""
-    z = ["###", "..#", ".#.", "#..", "###"]
+def _event_detail(evt):
+    """One gray line under the title: location and first line of description."""
+    parts = []
+    if evt.get("location"):
+        parts.append(evt["location"])
+    desc = re.sub(r"<[^>]+>", "", evt.get("description", "")).strip()
+    if desc:
+        parts.append(desc.split("\n")[0].strip())
+    return "  ·  ".join(p for p in parts if p)
 
-    # Small z
-    s = 3
-    for ri, row in enumerate(z):
-        for ci, ch in enumerate(row):
-            if ch == '#':
-                img.rect(x + 36 + ci * s, y - 50 + ri * s, s, s, min(255, color + 50))
 
-    # Medium z
-    s = 4
-    for ri, row in enumerate(z):
-        for ci, ch in enumerate(row):
-            if ch == '#':
-                img.rect(x + 16 + ci * s, y - 24 + ri * s, s, s, min(255, color + 30))
+# ─── Mascot: a little sleeping cat with a speech bubble ─────────────
 
-    # Large z
-    s = 5
-    for ri, row in enumerate(z):
-        for ci, ch in enumerate(row):
-            if ch == '#':
-                img.rect(x + ci * s, y + 6 + ri * s, s, s, color)
+MASCOT_H = 150  # height of the mascot band above the weather strip
 
+
+def _draw_cat(img, x, y, s):
+    """Sleeping cat loaf in the s x s box at (x, y)."""
+    fur, inner, face = DGRAY, 165, WHITE
+    P = lambda px, py: (x + px * s, y + py * s)
+    img.ellipse(*P(0.56, 0.74), 0.40 * s, 0.23 * s, fur)             # body
+    img.arc(*P(0.70, 0.70), 0.22 * s, -30, 110, 0.07 * s, 60)        # tail, curled on top
+    img.disc(*P(0.625, 0.907), 0.04 * s, 60)                          # tail tip
+    for ear, ins in ((((0.12, 0.42), (0.13, 0.13), (0.33, 0.30)),
+                      ((0.17, 0.36), (0.17, 0.22), (0.27, 0.31))),
+                     (((0.33, 0.29), (0.52, 0.13), (0.53, 0.41)),
+                      ((0.38, 0.30), (0.49, 0.22), (0.49, 0.35)))):
+        img.polygon([P(*p) for p in ear], fur)
+        img.polygon([P(*p) for p in ins], inner)
+    img.disc(*P(0.32, 0.50), 0.22 * s, fur)                           # head
+    for ex in (0.24, 0.41):                                           # closed eyes
+        img.arc(*P(ex, 0.47), 0.05 * s, 15, 165, 0.026 * s, face, steps=8)
+    img.disc(*P(0.325, 0.565), 0.018 * s, inner)                      # nose
+    for bx in (0.19, 0.46):                                           # blush
+        img.disc(*P(bx, 0.59), 0.03 * s, 130)
+    for sx, sy, dx, dy in ((0.13, 0.56, -0.12, -0.02), (0.13, 0.61, -0.12, 0.03),
+                           (0.52, 0.56, 0.12, -0.02), (0.52, 0.61, 0.12, 0.03)):
+        x0, y0 = P(sx, sy)                                            # whiskers
+        img.line(x0, y0, x0 + dx * s, y0 + dy * s, max(2, 0.012 * s), 120)
+
+
+def _mascot_lines(events, today, now, icon_type, temp):
+    """Two short, friendly lines for the speech bubble."""
+    def todo_on(day, after=None):
+        n = 0
+        for e in events:
+            a, b = _event_days(e)
+            if a <= day <= b:
+                end = e.get("dtend") or e["dtstart"]
+                if after and isinstance(end, datetime.datetime) and end <= after:
+                    continue
+                n += 1
+        return n
+
+    night = now.hour >= 21 or now.hour < 5
+    if night:
+        first = "Jó éjszakát!"
+        n = todo_on(today + datetime.timedelta(days=1) if now.hour >= 21 else today)
+        second = "Holnap szabad vagy." if n == 0 and now.hour >= 21 else \
+            "Ma szabad vagy." if n == 0 else \
+            ("Holnap" if now.hour >= 21 else "Ma") + " {} programod lesz.".format(n)
+        return first, second
+
+    total, left = todo_on(today), todo_on(today, after=now)
+    if total == 0:
+        first = "Ma szabad vagy! Szundi?"
+    elif left == 0:
+        first = "Mára kész vagy, pihi!"
+    else:
+        first = "Ma még {} programod van!".format(left)
+
+    if icon_type in ("rain", "storm"):
+        second = "Esernyőt ne felejtsd!"
+    elif icon_type == "snow":
+        second = "Havazik, öltözz fel!"
+    elif temp is not None and temp <= 2:
+        second = "Hideg van, sapka, sál!"
+    elif icon_type == "sun":
+        second = "Süt a nap, szép napot!"
+    else:
+        second = "Szép napot!"
+    return first, second
+
+
+def _draw_mascot(f, img, right, base_y, lines):
+    """Cat sitting on base_y at the right edge, bubble on its left."""
+    s = 150
+    cx = right - s
+    _draw_cat(img, cx, base_y - s * 0.97 - 4, s)
+    f.put(f.small, img, cx + s * 0.50, base_y - s * 1.10, "z", MGRAY)
+    f.put(f.hdate, img, cx + s * 0.62, base_y - s * 1.28, "Z", DGRAY)
+
+    pad, lh = 22, 34
+    w = max(f.width(f.small, t) for t in lines) + 2 * pad
+    h = lh * len(lines) + 2 * pad - 10
+    bx, by = cx - w - 34, base_y - s * 0.95
+    img.round_rect(bx, by, w, h, 20, 232)
+    img.polygon([(bx + w - 2, by + h * 0.45), (bx + w + 30, by + h * 0.62),
+                 (bx + w - 2, by + h * 0.75)], 232)
+    for i, t in enumerate(lines):
+        f.put(f.small, img, bx + pad, by + pad - 4 + i * lh, t, BLACK if i == 0 else DGRAY)
 
 
 def render_calendar(events, today, output_path, days_to_show=DAYS_TO_SHOW,
-                    w_lat=WEATHER_LAT, w_lon=WEATHER_LON, w_city=WEATHER_CITY):
+                    w_lat=WEATHER_LAT, w_lon=WEATHER_LON, w_city=WEATHER_CITY,
+                    status="", now=None):
+    now = now or datetime.datetime.now()
     img = Image(SCREEN_W, SCREEN_H)
-    fonts = FontSet()
+    f = FontSet()
+    L, R = MARGIN, SCREEN_W - MARGIN
+
+    weather = fetch_weather(w_lat, w_lon) or {}
+    cur = weather.get("current")
+    daily = weather.get("daily", {})
+
+    def first(key):
+        v = daily.get(key) or [None]
+        return v[0]
+
+    # ── Header: day name, date, current weather ─────────────────────
     y = MARGIN
-
-    # ── Header ──────────────────────────────────────────────────────
-    img.hline(MARGIN, y, SCREEN_W - 2 * MARGIN, BLACK, 3)
-    y += 16
-
-    day_name = today.strftime("%A")
-    fonts.draw(fonts.title, img, MARGIN, y, day_name, BLACK)
-
-    date_str = today.strftime("%B %d, %Y")
-    dw = fonts.small.text_width(date_str)
-    fonts.draw(fonts.small, img, SCREEN_W - MARGIN - dw, y + 10, date_str, DGRAY)
-    y += 75
-
-    img.hline(MARGIN, y, SCREEN_W - 2 * MARGIN, MGRAY, 2)
-    y += 18
-
-    # ── Group events by day ─────────────────────────────────────────
-    days = {}
-    for i in range(days_to_show):
-        d = today + datetime.timedelta(days=i)
-        days[d] = []
-    for evt in events:
-        dt = evt["dtstart"]
-        d = dt.date() if isinstance(dt, datetime.datetime) else dt
-        if d in days:
-            days[d].append(evt)
-
-    content_bottom = SCREEN_H - MARGIN - 40
-    day_header_h = 44
-    event_h = 38
-    loc_h = 28
-    gap = 14
-
-    # ── Render each day ─────────────────────────────────────────────
-    for day_date in sorted(days.keys()):
-        day_events = days[day_date]
-        if y > content_bottom - 70:
-            break
-
-        # Day header
-        if day_date == today:
-            img.rect(MARGIN, y, SCREEN_W - 2 * MARGIN, day_header_h, BLACK)
-            label_color = WHITE
-        else:
-            img.rect(MARGIN, y, SCREEN_W - 2 * MARGIN, day_header_h, LGRAY)
-            label_color = BLACK
-
-        if day_date == today:
-            label = "Today"
-        elif day_date == today + datetime.timedelta(days=1):
-            label = "Tomorrow"
-        else:
-            label = day_date.strftime("%A")
-        date_suffix = day_date.strftime(" - %b %d")
-        fonts.draw(fonts.heading, img, MARGIN + 14, y + 4, label + date_suffix, label_color)
-        y += day_header_h
-
-        # Events
-        if not day_events:
-            fonts.draw(fonts.body, img, MARGIN + 30, y + 5, "No events", AGRAY)
-            y += event_h
-        else:
-            for evt in day_events:
-                if y > content_bottom - event_h:
-                    fonts.draw(fonts.body, img, MARGIN + 30, y + 2, "...", AGRAY)
-                    y += event_h
-                    break
-
-                x = MARGIN + 30
-                # Bullet
-                img.circle(x + 4, y + 16, 4, DGRAY)
-                x += 16
-
-                # Time
-                if evt["all_day"]:
-                    time_str = "All day"
-                else:
-                    dt = evt["dtstart"]
-                    time_str = dt.strftime("%H:%M")
-                    dtend = evt.get("dtend")
-                    if isinstance(dtend, datetime.datetime):
-                        time_str += " - " + dtend.strftime("%H:%M")
-                tw = fonts.draw(fonts.time, img, x, y + 4, _sanitize(time_str, fonts), AGRAY)
-                x += tw + 12
-
-                # Summary
-                summary = _sanitize(evt.get("summary", "(no title)"), fonts)
-                max_w = SCREEN_W - MARGIN - x - 10
-                summary = _truncate(fonts, fonts.body, summary, max_w)
-                fonts.draw(fonts.body, img, x, y + 4, summary, BLACK)
-                y += event_h
-
-                # Location
-                loc = evt.get("location", "")
-                if loc and y < content_bottom - loc_h:
-                    loc = _sanitize("@ " + loc, fonts)
-                    max_w = SCREEN_W - MARGIN - (MARGIN + 60) - 10
-                    loc = _truncate(fonts, fonts.small, loc, max_w)
-                    fonts.draw(fonts.small, img, MARGIN + 60, y, loc, AGRAY)
-                    y += loc_h
-
-                # Description
-                desc = evt.get("description", "")
-                if desc and y < content_bottom - loc_h:
-                    # Take first meaningful line, strip HTML tags
-                    desc = re.sub(r'<[^>]+>', '', desc)
-                    desc = desc.split('\n')[0].strip()
-                    if desc:
-                        desc = _sanitize(desc, fonts)
-                        max_w = SCREEN_W - MARGIN - (MARGIN + 60) - 10
-                        desc = _truncate(fonts, fonts.small, desc, max_w)
-                        fonts.draw(fonts.small, img, MARGIN + 60, y, desc, AGRAY)
-                        y += loc_h
-
-        y += gap
-        # Day separator
-        if y < content_bottom:
-            img.hline(MARGIN + 20, y - gap // 2, SCREEN_W - 2 * MARGIN - 40, LGRAY, 1)
-
-    # ── Weather section ────────────────────────────────────────────
-    y += 6
-    img.hline(MARGIN, y, SCREEN_W - 2 * MARGIN, MGRAY, 2)
-    y += 16
-
-    weather = fetch_weather(w_lat, w_lon)
-    if weather and "current" in weather:
-        cur = weather["current"]
+    f.put(f.title, img, L - 4, y, HU_DAYS[today.weekday()], BLACK)
+    f.put(f.date, img, L, y + 112, "{}. {}".format(today.year, _hu_date(today)), DGRAY)
+    if cur:
         code = cur.get("weather_code", 3)
-        temp = cur.get("temperature_2m", 0)
-        feels = cur.get("apparent_temperature", temp)
-        humidity = cur.get("relative_humidity_2m", 0)
-        wind = cur.get("wind_speed_10m", 0)
-        wind_dir = cur.get("wind_direction_10m", 0)
-        pressure = cur.get("pressure_msl", 0)
-        cloud = cur.get("cloud_cover", 0)
-        precip = cur.get("precipitation", 0)
-        desc = _weather_description(code)
-        icon_type = _weather_icon_type(code)
-
-        daily = weather.get("daily", {})
-        t_max = daily.get("temperature_2m_max", [None])[0]
-        t_min = daily.get("temperature_2m_min", [None])[0]
-        sunrise = daily.get("sunrise", [None])[0]
-        sunset = daily.get("sunset", [None])[0]
-        uv_max = daily.get("uv_index_max", [None])[0]
-        precip_sum = daily.get("precipitation_sum", [None])[0]
-
-        # Format sunrise/sunset to just HH:MM
-        if sunrise:
-            sunrise = sunrise.split("T")[-1][:5]
-        if sunset:
-            sunset = sunset.split("T")[-1][:5]
-
-        # Wind direction as compass
-        dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
-        wind_compass = dirs[int((wind_dir + 22.5) / 45) % 8]
-
-        # Draw weather icon on the left — big and recognizable
-        icon_scale = 10
-        icon_size = 16 * icon_scale
-        _draw_weather_icon(img, MARGIN + 10, y + 4, icon_type, icon_scale)
-
-        # Weather text to the right of the icon
-        tx = MARGIN + icon_size + 50
-        line_h = 34
-
-        # Line 1: Description + city
-        fonts.draw(fonts.heading, img, tx, y, desc, BLACK)
-        # Display city with ö (FreeType handles it; bitmap falls back)
-        city_display = w_city.replace("Budaors", "Buda\u00f6rs")
-        if not fonts.use_ft:
-            city_display = _sanitize(city_display)
-        city_w = fonts.small.text_width(city_display)
-        fonts.draw(fonts.small, img, SCREEN_W - MARGIN - city_w, y + 4, city_display, AGRAY)
-        cy = y + 42
-
-        # Line 2: Current temp — feels like temp
-        tw = _draw_temp(fonts, img, tx, cy, temp, fonts.heading, BLACK)
-        dash_x = tx + tw + 14
-        fonts.draw(fonts.heading, img, dash_x, cy, " - ", DGRAY)
-        dash_w = fonts.heading.text_width(" - ")
-        fl_x = dash_x + dash_w
-        fl_str = "Feels like "
-        fw = fonts.draw(fonts.body, img, fl_x, cy + 4, fl_str, DGRAY)
-        _draw_temp(fonts, img, fl_x + fw, cy + 4, feels, fonts.body, DGRAY)
-        cy += 42
-
-        # Line 3: High / Low
+        temp = _deg(cur.get("temperature_2m", 0))
+        tw = f.put_right(f.temp, img, R, y + 4, temp, BLACK)
+        icon = 120
+        _draw_weather_icon(img, R - tw - icon - 20, y, _weather_icon_type(code), icon)
+        line = _weather_description(code)
+        t_max, t_min = first("temperature_2m_max"), first("temperature_2m_min")
         if t_max is not None and t_min is not None:
-            hw = fonts.draw(fonts.body, img, tx, cy, "High: ", DGRAY)
-            hw2 = _draw_temp(fonts, img, tx + hw, cy, t_max, fonts.body, BLACK)
-            lx = tx + hw + hw2 + 24
-            lw = fonts.draw(fonts.body, img, lx, cy, "Low: ", DGRAY)
-            _draw_temp(fonts, img, lx + lw, cy, t_min, fonts.body, BLACK)
-        cy += line_h
+            line += ("  ·  " if line else "") + "{} / {}".format(_deg(t_max), _deg(t_min))
+        f.put_right(f.small, img, R, y + 118, line, DGRAY)
+    y += 168
+    img.hline(L, y, R - L, BLACK, 3)
+    y += 22
 
-        # Line 4: Humidity + Cloud cover
-        fonts.draw(fonts.body, img, tx, cy,
-                   "Humidity: {}%   Cloud cover: {}%".format(humidity, cloud), DGRAY)
-        cy += line_h
+    # ── Events grouped by day (multi-day events on every day) ───────
+    days = [today + datetime.timedelta(days=i) for i in range(days_to_show)]
+    by_day = {d: [] for d in days}
+    for evt in events:
+        a, b = _event_days(evt)
+        for d in days:
+            if a <= d <= b:
+                by_day[d].append(evt)
 
-        # Line 5: Wind
-        fonts.draw(fonts.body, img, tx, cy,
-                   "Wind: {:.0f} km/h {}   Pressure: {:.0f} hPa".format(wind, wind_compass, pressure), DGRAY)
-        cy += line_h
+    footer_y = SCREEN_H - MARGIN - 24
+    bottom = footer_y - 92 - MASCOT_H   # mascot and weather strip live below
+    time_w = f.width(f.time, "00:00 – 00:00") + 26
+    row_h = 54
 
-        # Line 6: Sunrise / Sunset / UV
-        parts = []
-        if sunrise:
-            parts.append("Sunrise: " + sunrise)
-        if sunset:
-            parts.append("Sunset: " + sunset)
-        if uv_max is not None:
-            parts.append("UV: {:.0f}".format(uv_max))
-        if parts:
-            fonts.draw(fonts.body, img, tx, cy, "   ".join(parts), DGRAY)
-        cy += line_h
+    for d in days:
+        evs = by_day[d]
+        if y + row_h > bottom:
+            break
+        is_today = d == today
+        if is_today:
+            img.rect(L, y, R - L, row_h, BLACK)
+            col, sub, pad = WHITE, LGRAY, 18
+        else:
+            col, sub, pad = BLACK, DGRAY, 0
+        if is_today:
+            label = "Ma"
+        elif d == today + datetime.timedelta(days=1):
+            label = "Holnap"
+        else:
+            label = HU_DAYS[d.weekday()]
+        lw = f.put(f.heading, img, L + pad, y + 8, label, col)
+        f.put(f.hdate, img, L + pad + lw + 16, y + 14, _hu_date(d, short=True), sub)
+        if not evs:
+            f.put_right(f.small, img, R - pad, y + 16, "nincs esemény",
+                        LGRAY if is_today else MGRAY)
+        y += row_h
+        if not is_today:
+            img.hline(L, y - 6, R - L, MGRAY, 2)
+        if evs:
+            y += 10
 
-        # Line 7: Precipitation
-        if precip_sum is not None and precip_sum > 0:
-            fonts.draw(fonts.body, img, tx, cy,
-                       "Precipitation today: {:.1f} mm".format(precip_sum), DGRAY)
-            cy += line_h
+        for i, evt in enumerate(evs):
+            detail = _event_detail(evt)
+            need = 44 + (32 if detail else 0)
+            if y + need > bottom:
+                f.put(f.small, img, L + 20, y, "+ még {} esemény".format(len(evs) - i), DGRAY)
+                y += 36
+                break
+            end = evt.get("dtend") or evt["dtstart"]
+            ended = (is_today and not evt["all_day"]
+                     and isinstance(end, datetime.datetime) and end <= now)
+            c_time, c_title, c_sub = (MGRAY, MGRAY, MGRAY) if ended else (DGRAY, BLACK, AGRAY)
 
-        y = max(y + icon_size + 10, cy + 6)
+            f.put(f.time, img, L + 20, y + 3, _time_label(evt, d), c_time)
+            x = L + 20 + time_w
+            title = _truncate(f, f.body, _sanitize(evt.get("summary", "(nincs cím)"), f), R - x)
+            f.put(f.body, img, x, y, title, c_title)
+            y += 42
+            if detail:
+                f.put(f.small, img, x, y, _truncate(f, f.small, _sanitize(detail, f), R - x), c_sub)
+                y += 32
+            y += 8
+        y += 16
+
+    # ── Mascot + weather details strip ──────────────────────────────
+    sy = footer_y - 78
+    temp = cur.get("temperature_2m") if cur else None
+    icon_type = _weather_icon_type(cur.get("weather_code", 3)) if cur else None
+    _draw_mascot(f, img, R, sy, _mascot_lines(events, today, now, icon_type, temp))
+    img.hline(L, sy, R - L, MGRAY, 2)
+    if cur:
+        parts = ["Hőérzet " + _deg(cur.get("apparent_temperature", 0)),
+                 "Pára {}%".format(cur.get("relative_humidity_2m", 0)),
+                 "Szél {:.0f} km/h {}".format(
+                     cur.get("wind_speed_10m", 0),
+                     HU_COMPASS[int((cur.get("wind_direction_10m", 0) + 22.5) / 45) % 8])]
+        sunrise, sunset = first("sunrise"), first("sunset")
+        if sunrise and sunset:
+            parts.append("Nap {} – {}".format(sunrise.split("T")[-1][:5], sunset.split("T")[-1][:5]))
+        precip = first("precipitation_sum")
+        if precip:
+            parts.append("Csapadék {:.1f} mm".format(precip))
+        text = "   ·   ".join(parts)
     else:
-        fonts.draw(fonts.body, img, MARGIN + 20, y, "Weather unavailable", AGRAY)
-        y += 40
-
-    # ── Ghost buddy ────────────────────────────────────────────────
-    ghost_h = 20 * 6
-    ghost_w = 20 * 6
-    footer_y = SCREEN_H - MARGIN - 18
-    available = footer_y - 20 - y
-    if available > ghost_h + 10:
-        ghost_x = SCREEN_W // 2 - ghost_w // 2
-        ghost_y = y + (available - ghost_h) // 2
-        _draw_sleepy_ghost(img, ghost_x, ghost_y)
+        text = "Időjárás nem elérhető"
+    f.put(f.small, img, L, sy + 20, _truncate(f, f.small, _sanitize(text, f), R - L), DGRAY)
 
     # ── Footer ──────────────────────────────────────────────────────
-    img.hline(MARGIN, footer_y - 6, SCREEN_W - 2 * MARGIN, MGRAY, 1)
-    fonts.draw(fonts.small, img, MARGIN, footer_y, "remarkable-calendar", AGRAY)
-    now = datetime.datetime.now()
-    footer = "Updated " + now.strftime("%Y-%m-%d %H:%M")
-    fw = fonts.small.text_width(footer)
-    fonts.draw(fonts.small, img, SCREEN_W - MARGIN - fw, footer_y, footer, AGRAY)
+    img.hline(L, footer_y - 10, R - L, LGRAY, 1)
+    left = "Frissítve: {} {}".format(_hu_date(now.date(), short=True), now.strftime("%H:%M"))
+    if status:
+        left += "  ·  " + status
+    f.put(f.small, img, L, footer_y, left, BLACK if status else AGRAY)
+    f.put_right(f.small, img, R, footer_y, w_city.replace("Budaors", "Budaörs"), AGRAY)
 
-    # ── Save ────────────────────────────────────────────────────────
     img.save_png(output_path)
     print("Saved: " + output_path)
 
@@ -1214,6 +1292,11 @@ def load_config(path):
     cp = configparser.ConfigParser()
     cp.read_dict({"calendar": {
         "ics_url": "",
+        "caldav_url": "",
+        "caldav_user": "",
+        "caldav_password": "",
+        "fake_utc_hosts": "",
+        "fake_utc_calendars": "",
         "output": DEFAULT_OUTPUT,
         "days": str(DAYS_TO_SHOW),
         "restart_xochitl": "false",
@@ -1231,6 +1314,21 @@ def load_config(path):
 # ═══════════════════════════════════════════════════════════════════════
 # Main
 # ═══════════════════════════════════════════════════════════════════════
+
+CACHE_FILE = "/home/root/.cache/remarkable-calendar/events.ics"
+FETCH_ATTEMPTS = 3
+FETCH_RETRY_DELAY = 15  # seconds
+
+
+def _write_private(path, text):
+    """Write a file only root can read (calendar data is personal)."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.replace(tmp, path)
+
 
 def main():
     import argparse
@@ -1250,18 +1348,57 @@ def main():
     w_lat = float(cfg.get("weather_lat", str(WEATHER_LAT)))
     w_lon = float(cfg.get("weather_lon", str(WEATHER_LON)))
 
-    if not ics_url:
-        print("Error: no ICS URL. Set ics_url in " + args.config + " or use --url", file=sys.stderr)
+    caldav_url = cfg.get("caldav_url", "")
+    caldav_user = cfg.get("caldav_user", "")
+    caldav_password = cfg.get("caldav_password", "")
+    FAKE_UTC_HOSTS.update(h.strip().lower() for h in cfg.get("fake_utc_hosts", "").split(",") if h.strip())
+    FAKE_UTC_CALENDARS.update(c.strip().lower() for c in cfg.get("fake_utc_calendars", "").split(",") if c.strip())
+
+    if not ics_url and not caldav_url:
+        print("Error: no calendar source. Set caldav_url (+ caldav_user, caldav_password) "
+              "or ics_url in " + args.config + ", or use --url", file=sys.stderr)
+        sys.exit(1)
+    if caldav_url and not (caldav_user and caldav_password):
+        print("Error: caldav_url needs caldav_user and caldav_password", file=sys.stderr)
         sys.exit(1)
 
     today = datetime.date.today()
     end = today + datetime.timedelta(days=days - 1)
 
-    print("Fetching: " + ics_url)
-    try:
-        ics = fetch_ics(ics_url)
-    except Exception as e:
-        print("Fetch error: " + str(e), file=sys.stderr)
+    def fetch_all():
+        texts = []
+        if caldav_url:
+            print("Fetching CalDAV: " + caldav_url)
+            texts.append(fetch_caldav(caldav_url, caldav_user, caldav_password, today, end))
+        if ics_url:
+            print("Fetching: " + ics_url)
+            texts.append(fetch_ics(ics_url))
+        return "\n".join(texts)
+
+    # Wi-Fi often needs a moment after boot or wake-up: retry a few times.
+    ics, status = None, ""
+    for attempt in range(FETCH_ATTEMPTS):
+        try:
+            ics = fetch_all()
+            break
+        except Exception as e:
+            print("Fetch error: " + str(e), file=sys.stderr)
+            if attempt + 1 < FETCH_ATTEMPTS:
+                time.sleep(FETCH_RETRY_DELAY)
+
+    if ics is not None:
+        _write_private(CACHE_FILE, ics)
+    elif os.path.exists(CACHE_FILE):
+        # Offline: keep showing the last known events (and today's date and
+        # weather), with a note on the screen how old the events are.
+        with open(CACHE_FILE, encoding="utf-8") as fh:
+            ics = fh.read()
+        synced = datetime.datetime.fromtimestamp(os.path.getmtime(CACHE_FILE))
+        status = "offline, utolsó szinkron: {} {}".format(
+            _hu_date(synced.date(), short=True), synced.strftime("%H:%M"))
+        print("Using cached events (" + status + ")")
+    else:
+        print("No calendar data and no cache; keeping the old screen.", file=sys.stderr)
         sys.exit(1)
 
     print("Parsing events {} to {}...".format(today, end))
@@ -1269,7 +1406,7 @@ def main():
     print("Found {} events".format(len(events)))
 
     print("Rendering...")
-    render_calendar(events, today, output, days, w_lat, w_lon, w_city)
+    render_calendar(events, today, output, days, w_lat, w_lon, w_city, status)
 
     if restart:
         print("Restarting xochitl...")
