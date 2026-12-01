@@ -1,0 +1,10 @@
+{
+  "name": "Chromium",
+  "application": "launch.sh",
+  "supportsVirtualKeyboard": false,
+  "qtfb": true,
+  "environment": {
+    "VNSEE_WAVEFORM_MODE": "STANDARD",
+    "VNSEE_ENCODING": "COPYRECT"
+  }
+}

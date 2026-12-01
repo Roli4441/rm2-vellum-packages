@@ -1,0 +1,104 @@
+# Chromium a reMarkable 2-n: a Debian armhf Chromium egy saját chrootban fut,
+# a képét Xvnc adja át a vnsee-nek (qtfb), az indítás AppLoadból történik.
+# Előfeltétel: Debian 13 (trixie) armhf chroot itt (lásd README):
+#   /home/root/.local/share/chromium-root
+
+maintainer="Roli4441 <roli4441@users.noreply.github.com>"
+pkgname=chromium-chroot
+pkgver=0.3.0
+pkgrel=1
+upstream_author="Debian Chromium Team"
+category="apps"
+pkgdesc="Chromium web browser with full JavaScript, running in a Debian chroot and shown through vnsee."
+url="https://packages.debian.org/trixie/chromium"
+arch="armv7"
+license="MIT"
+depends="appload vnsee-qtfb-rm2"
+options="!check !fhs !strip !tracedeps"
+
+source="
+launch.sh
+external.manifest.json
+osk.py
+shortcuts.py
+extensions-policy.json
+icon.png
+Outfit-Regular.ttf
+Outfit-SemiBold.ttf
+OFL.txt
+"
+
+package() {
+	local appdir="$pkgdir"/home/root/xovi/exthome/appload/chromium
+	install -d "$appdir"
+	install -Dm755 "$srcdir"/launch.sh "$appdir"/launch.sh
+	install -Dm644 "$srcdir"/external.manifest.json "$appdir"/external.manifest.json
+	# A billentyűzet, a szabályzat és a betűtípus a chrootba kerül,
+	# ezt a postinstall másolja.
+	install -Dm755 "$srcdir"/osk.py "$appdir"/osk.py
+	install -Dm755 "$srcdir"/shortcuts.py "$appdir"/shortcuts.py
+	install -Dm644 "$srcdir"/extensions-policy.json "$appdir"/extensions-policy.json
+	# Ikon a közös design/icons készletből.
+	install -Dm644 "$srcdir"/icon.png "$appdir"/icon.png
+	install -Dm644 "$srcdir"/Outfit-Regular.ttf "$appdir"/fonts/Outfit-Regular.ttf
+	install -Dm644 "$srcdir"/Outfit-SemiBold.ttf "$appdir"/fonts/Outfit-SemiBold.ttf
+	install -Dm644 "$srcdir"/OFL.txt \
+		"$pkgdir"/home/root/.vellum/licenses/$pkgname/OFL-Outfit.txt
+}
+
+postinstall() {
+	local chroot=/home/root/.local/share/chromium-root
+	local appdir=/home/root/xovi/exthome/appload/chromium
+
+	if [ ! -x "$chroot/usr/bin/apt-get" ]; then
+		echo "WARNING: no Debian chroot at $chroot."
+		echo "Create a Debian 13 armhf chroot there (see README), then reinstall."
+		return 0
+	fi
+
+	for m in proc sys dev dev/pts; do
+		mountpoint -q "$chroot/$m" || mount --bind "/$m" "$chroot/$m"
+	done
+	cp /etc/resolv.conf "$chroot/etc/resolv.conf"
+	chroot "$chroot" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+		DEBIAN_FRONTEND=noninteractive /bin/sh -c \
+		"apt-get update -qq && apt-get install -y --no-install-recommends \
+		chromium chromium-sandbox fonts-dejavu-core tigervnc-standalone-server \
+		python3-tk xdotool x11-xkb-utils &&
+		(id browser >/dev/null 2>&1 || useradd -m -s /usr/sbin/nologin browser)"
+	# A tablet busyboxában nincs "install", ezért cp és chmod.
+	cp "$appdir"/osk.py "$chroot"/usr/local/bin/rm-osk
+	chmod 755 "$chroot"/usr/local/bin/rm-osk
+	mkdir -p "$chroot"/etc/chromium/policies/managed "$chroot"/usr/local/share/fonts
+	cp "$appdir"/extensions-policy.json "$chroot"/etc/chromium/policies/managed/rm-chromium.json
+	cp "$appdir"/fonts/*.ttf "$chroot"/usr/local/share/fonts/
+	chroot "$chroot" fc-cache -f >/dev/null 2>&1
+	# Gyorslinkek az új lapra (a meglévő, saját csempéket nem írja felül).
+	cp "$appdir"/shortcuts.py "$chroot"/tmp/rm-shortcuts.py
+	chroot "$chroot" setpriv --reuid=browser --regid=browser --init-groups \
+		python3 /tmp/rm-shortcuts.py /home/browser/.config/rm-chromium/Default/Preferences
+	rm -f "$chroot"/tmp/rm-shortcuts.py
+	echo ""
+	echo "Chromium installed! Refresh AppLoad to see it in the launcher."
+}
+
+postdeinstall() {
+	local chroot=/home/root/.local/share/chromium-root
+	rm -f "$chroot"/usr/local/bin/rm-osk \
+		"$chroot"/etc/chromium/policies/managed/rm-chromium.json
+	if [ "$VELLUM_PURGE" = "1" ]; then
+		rm -rf "$chroot"/home/browser/.config/rm-chromium
+	fi
+}
+
+sha512sums="
+c63dc572bb390d795ce431fd5d30788d3e0d0acb72f9497930e5d9d4c3731424fd69b24789aadc23cf13a16407337bd955e473a28f873e57ab526fd06fa7cb29  launch.sh
+1c6fa9006ef4cd035392b71f50420315924d523c4b1d83a65aecc46952607933c0bb75511774c88be47e2d0086af0869e7318009f9e59240b77c822a97ff804c  external.manifest.json
+99053f21dce776adedaccd4fe008f54956ed4c4859d0629643ebc730079307cfa4fbd9e2889913c249a8d68b3ab658ae372cbba6a9bb74f3c0a20f97320522f9  osk.py
+83a5bd941bf9e677649ed2281ab2b03ca2a6fff3187d93e57850cfa0a233946b8c81120571ee4e4617ea64a8d46bce7beeb8dafc4dd81ed317c630ce9e9bef29  shortcuts.py
+362b94413bb02de19f44915a2c11c30960df5363a5f53aa58e46ed91057fefcf7a58afea3f1af8bfd11ed14b46ed8ec13797738457c09c6a5ecaed89a572700f  extensions-policy.json
+1903b109bdbee0e8f7f51b904e31d37a68aa03211f79ef20e48ae519c84078f77319d3527acef3f77d47253878fa566f526b7f01d7e3a1727b5c144519f296ac  icon.png
+fcb03544fbe9dcf239fc758f8bb508a503e1d5d6885b730f1afc8cd03a88e4b96a8952d31abc6efffed045f80c095c83e5786068832c1763149e3b8e7856f631  Outfit-Regular.ttf
+8f3842c814555827db0da11f4f3738bc6d1673df834b74a701204d190cb99b99b794c122aea00cb096a2da080bd20f02a932fc58a268ad8081debd5821d8a706  Outfit-SemiBold.ttf
+b11a9cc31c273f427a3d0912aeb10e127fc7ff9325558812d0737b9b06660785be9c766cffda6fbe7fd934b3f939234d0124dac23182885ecd6bcb01f9f65da9  OFL.txt
+"
