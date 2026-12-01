@@ -2,8 +2,8 @@
 
 Két rész, a Messenger mintájára:
 
-- **VM (`szbi.roli4441.me`)**: az `rm-discord` Go szolgáltatás egy böngészőfülhöz hasonlóan tartja a kapcsolatot a Discorddal
-  (gateway + REST API), és JSON-t meg szürke képeket ad a tablet felé a `https://szbi.roli4441.me/discord/<DISCORD_SECRET>/...` címen.
+- **VM (`<host>`)**: az `rm-discord` Go szolgáltatás egy böngészőfülhöz hasonlóan tartja a kapcsolatot a Discorddal
+  (gateway + REST API), és JSON-t meg szürke képeket ad a tablet felé a `https://<host>/discord/<DISCORD_SECRET>/...` címen.
 - **Tablet**: a „Discord” nevű AppLoad app (xovi). Tiszta QML, backend nélkül: privát üzenetek, szerverek és csatornák,
   üzenetek képekkel, válasz a saját magyar billentyűzettel.
 
@@ -62,8 +62,8 @@ $env:GOOS="linux"; $env:GOARCH="amd64"; $env:CGO_ENABLED="0"; go build -o rm-dis
 Telepítés:
 
 ```
-scp -i ~/.ssh/szbi_gcp server/rm-discord rm-discord.service szbi@<VM IP>:
-ssh -i ~/.ssh/szbi_gcp szbi@<VM IP>
+scp server/rm-discord rm-discord.service <VM felhasználó>@<VM IP>:
+ssh <VM felhasználó>@<VM IP>
 sudo install -D -m 755 rm-discord /opt/rm-discord/rm-discord
 sudo install -m 644 rm-discord.service /etc/systemd/system/
 echo "DISCORD_SECRET=$(openssl rand -hex 24)" | sudo tee /etc/rm-discord.env
@@ -71,7 +71,7 @@ sudo chmod 600 /etc/rm-discord.env
 sudo systemctl daemon-reload && sudo systemctl enable --now rm-discord
 ```
 
-A Caddyfile-ba a `szbi.roli4441.me` blokkba, a többi `handle_path` mellé:
+A Caddyfile-ba a `<host>` blokkba, a többi `handle_path` mellé:
 
 ```
 handle_path /discord/* {
@@ -83,7 +83,7 @@ Napló: `sudo journalctl -u rm-discord -n 50`. Teszt egy ál-Discorddal, hálóz
 
 ## Tablet
 
-1. App build: `python app/build.py https://szbi.roli4441.me/discord/<DISCORD_SECRET>` (PySide6 kell az `rcc` miatt).
+1. App build: `python app/build.py https://<host>/discord/<DISCORD_SECRET>` (PySide6 kell az `rcc` miatt).
 2. Másolás: `scp app/dist/rm-discord/* remarkable:/home/root/xovi/exthome/appload/rm-discord/`
 3. AppLoad „Reload”, és megjelenik a „Discord”.
 
