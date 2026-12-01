@@ -62,6 +62,14 @@ GLYPHS = {
                           'L170,190 H120 A24,24 0 0 1 96,166 V130 A24,24 0 0 1 120,106 Z"/>')
                   + ''.join(f'<circle cx="{x}" cy="148" r="8" fill="#000"/>' for x in (126, 151, 176))),
 
+    # Discord: beszédbuborék, benne a csatornák # jele
+    "discord": (f'<path d="M80,52 H176 A30,30 0 0 1 206,82 V146 A30,30 0 0 1 176,176 H118 L78,206 L84,176 H80 '
+                f'A30,30 0 0 1 50,146 V82 A30,30 0 0 1 80,52 Z" {S}/>'
+                f'<line x1="112" y1="80" x2="102" y2="150" {S} stroke-width="12"/>'
+                f'<line x1="152" y1="80" x2="142" y2="150" {S} stroke-width="12"/>'
+                f'<line x1="88" y1="100" x2="170" y2="100" {S} stroke-width="12"/>'
+                f'<line x1="84" y1="130" x2="166" y2="130" {S} stroke-width="12"/>'),
+
     # Chromium: földgömb
     "chromium": (f'<circle cx="128" cy="128" r="72" {S}/>'
                  f'<ellipse cx="128" cy="128" rx="30" ry="72" {S} stroke-width="11"/>'

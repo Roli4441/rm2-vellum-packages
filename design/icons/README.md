@@ -23,4 +23,5 @@ Minden saját AppLoad-appunk ikonja innen jön, hogy egy készletet alkossanak.
 | Logiscool | logiscool.png | logiscool |
 | Messenger | messenger.png | rm-messenger |
 | Chromium | chromium.png | chromium |
+| Discord | discord.png | rm-discord |
 | Naptár | naptar.png | nextcloud-calendar |

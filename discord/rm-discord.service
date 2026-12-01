@@ -1,0 +1,25 @@
+[Unit]
+Description=Discord feed for the reMarkable Discord app (traffic via the tablet's tunnel)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/opt/rm-discord/rm-discord
+EnvironmentFile=/etc/rm-discord.env
+Environment=GOMEMLIMIT=100MiB
+Environment=DISCORD_PROXY=127.0.0.1:1080
+DynamicUser=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+StateDirectory=rm-discord
+StateDirectoryMode=0700
+# The token file is the login: owner-only.
+UMask=0077
+NoNewPrivileges=yes
+Restart=on-failure
+RestartSec=10
+MemoryMax=180M
+
+[Install]
+WantedBy=multi-user.target
