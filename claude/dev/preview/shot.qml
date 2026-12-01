@@ -8,7 +8,7 @@ Window {
     Loader {
         id: app
         anchors.fill: parent
-        source: Qt.resolvedUrl("../../ui/main.qml")
+        source: "qrc:/ui/main.qml"
     }
 
     function load(name) {

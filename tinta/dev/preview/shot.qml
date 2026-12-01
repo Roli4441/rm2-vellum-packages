@@ -7,7 +7,7 @@ Window {
     Loader {
         id: app
         anchors.fill: parent
-        source: Qt.resolvedUrl("../../ui/main.qml")
+        source: "qrc:/ui/main.qml"
     }
     // [file name, tab, account step, open a subject, logged out, average calculator, open a lesson, next week]
     readonly property var shots: [

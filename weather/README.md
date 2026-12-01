@@ -3,7 +3,7 @@
 AppLoad app (xovi), ami egy vagy több település időjárását mutatja az idokep.hu-ról:
 
 - most: hőmérséklet, égkép, napkelte és napnyugta, fronthatás
-- órás előrejelzés a következő kb. 36 órára (oldalra húzható), széllel és figyelmeztetéssel
+- órás előrejelzés a következő kb. 36 órára (lapozható), széllel és figyelmeztetéssel
 - napi előrejelzés kb. 3 hétre, minimum és maximum hőmérséklettel és figyelmeztetéssel (köd, ónos eső stb.)
 - az első napoknál az Időkép szöveges, országos előrejelzése
 
