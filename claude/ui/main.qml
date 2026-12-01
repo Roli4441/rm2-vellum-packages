@@ -9,9 +9,13 @@ Rectangle {
     color: "white"
 
     signal close
-    function unloading() {
-        endpoint.terminate()
-    }
+    // Closing the app only unloads this page; the backend keeps running and
+    // greets the next frontend (AppLoad reuses a running backend). Calling
+    // endpoint.terminate() here crashed xochitl now and then: AppLoad's socket
+    // thread then tears the app down a second time, off the GUI thread, racing
+    // the main thread over the same socket map and QML objects (SIGSEGV or
+    // "double free or corruption", and systemd restarts the whole UI).
+    function unloading() {}
 
     readonly property int msgHello: 1
     readonly property int msgOpen: 2

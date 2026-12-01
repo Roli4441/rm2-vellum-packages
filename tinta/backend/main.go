@@ -58,6 +58,10 @@ func serve(socketPath string) error {
 			return err
 		}
 		if msg.Type == msgSystemTerminate {
+			// Leave only once AppLoad has closed its end: exiting first lets
+			// its socket thread tear the app down at the same time as the GUI
+			// thread, which can crash xochitl.
+			frontend.waitClosed(5 * time.Second)
 			return nil
 		}
 		a.handle(ctx, msg)
