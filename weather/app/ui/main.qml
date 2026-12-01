@@ -1,15 +1,12 @@
 import QtQuick 2.15
+import "Theme.js" as Theme
+import "Cache.js" as Cache
 import "idokep.js" as Idokep
 
 // AppLoad frontend: downloads the town's idokep.hu pages and shows them for e-ink.
 // TOWNS is filled in by build.py.
-Rectangle {
+AppWindow {
     id: root
-    anchors.fill: parent
-    color: "white"
-
-    signal close
-    function unloading() {}
 
     readonly property var towns: @TOWNS@
     property int townIndex: 0
@@ -19,6 +16,13 @@ Rectangle {
     property var hourly: []
     property var daily: []
     property string status: ""
+    // When the data on screen was downloaded; it stays while offline or refreshing.
+    property string savedAt: ""
+    readonly property string savedNote: now ? " · mentett adat: " + savedAt : ""
+    // The hourly forecast, a page of hours at a time.
+    property int hourPage: 0
+    readonly property int hoursPerPage: 8
+    readonly property int hourPages: Math.max(1, Math.ceil(hourly.length / hoursPerPage))
 
     // Each refresh gets a number; answers that belong to an older refresh are dropped.
     property int generation: 0
@@ -38,7 +42,7 @@ Rectangle {
 
     function fail(message) {
         timeout.stop();
-        status = "Hiba: " + message;
+        status = "Hiba: " + message + savedNote;
     }
 
     // XMLHttpRequest has no timeout of its own here; without this a hung request leaves "Frissítés…" forever.
@@ -51,7 +55,7 @@ Rectangle {
     function refresh() {
         var gen = ++generation;
         var name = town;
-        status = "Frissítés…";
+        status = "Frissítés…" + savedNote;
         timeout.restart();
         get(Idokep.currentUrl(name), gen, function(html) {
             var current = Idokep.parseCurrent(html, name);
@@ -60,10 +64,12 @@ Rectangle {
                 root.now = current;
                 root.hourly = f.hourly;
                 root.daily = f.daily;
+                Cache.save("idokep/" + name, { now: current, hourly: f.hourly, daily: f.daily });
+                root.savedAt = Qt.formatTime(new Date(), "HH:mm");
                 timeout.stop();
                 root.status = "Frissítve " + Qt.formatTime(new Date(), "HH:mm") + " · forrás: idokep.hu";
-                page.contentY = 0;
-                hours.positionViewAtBeginning();
+                page.toTop();
+                root.hourPage = 0;
             });
         });
     }
@@ -71,8 +77,17 @@ Rectangle {
     function selectTown(i) {
         if (i === townIndex) return;
         townIndex = i;
-        now = null; hourly = []; daily = [];
+        showSaved();
         refresh();
+    }
+
+    function showSaved() {
+        var hit = Cache.load("idokep/" + town);
+        now = hit ? hit.value.now : null;
+        hourly = hit ? hit.value.hourly : [];
+        daily = hit ? hit.value.daily : [];
+        savedAt = hit ? Cache.when(hit.saved) : "";
+        hourPage = 0;
     }
 
     // "Gyenge északkeleti szél" -> "gyenge ÉK"
@@ -100,78 +115,44 @@ Rectangle {
 
     function signed(t) { return t === null || t === undefined ? "–" : t + "°"; }
 
-    Component.onCompleted: refresh()
+    Component.onCompleted: { showSaved(); refresh(); }
 
     // Refresh by itself while the app stays open.
     Timer { interval: 30 * 60 * 1000; repeat: true; running: true; onTriggered: root.refresh() }
 
-    // Toolbar
-    Rectangle {
-        id: bar
-        anchors { left: parent.left; right: parent.right; top: parent.top }
-        height: 110
-        color: "white"
+    Header {
+        id: header
+        title: root.town
+        status: root.status
 
-        Button {
-            anchors { left: parent.left; leftMargin: 30; verticalCenter: parent.verticalCenter }
-            label: "Frissítés"; onClicked: root.refresh()
-        }
-        Text {
-            anchors.centerIn: parent
-            text: root.town
-            font.pixelSize: 44; font.bold: true
-        }
-        Button {
-            anchors { right: parent.right; rightMargin: 30; verticalCenter: parent.verticalCenter }
-            label: "Bezár"; onClicked: root.close()
-        }
-        Rectangle { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } height: 3; color: "black" }
+        PillButton { width: 240; label: "Frissítés"; onClicked: root.refresh() }
+        PillButton { width: 180; label: "Bezár"; onClicked: root.close() }
     }
 
-    // Town tabs, only when build.py got more than one town.
-    Row {
-        id: tabs
-        visible: root.towns.length > 1
-        anchors { left: parent.left; right: parent.right; top: bar.bottom; margins: visible ? 20 : 0 }
-        height: visible ? 70 : 0
-        spacing: 16
-        Repeater {
-            model: root.towns
-            Rectangle {
-                width: tabText.width + 50; height: 66; radius: 33
-                color: index === root.townIndex ? "black" : "white"
-                border { width: 3; color: "black" }
-                Text {
-                    id: tabText
-                    anchors.centerIn: parent
-                    text: modelData; font.pixelSize: 30
-                    color: index === root.townIndex ? "white" : "black"
+    Item {
+        anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: parent.bottom }
+        anchors { leftMargin: Theme.margin; rightMargin: Theme.margin; topMargin: 32; bottomMargin: 40 }
+
+        // Town tabs, only when build.py got more than one town.
+        Row {
+            id: tabs
+            visible: root.towns.length > 1
+            height: visible ? Theme.buttonHeight : 0
+            spacing: 16
+            Repeater {
+                model: root.towns
+                PillButton {
+                    label: modelData
+                    selected: index === root.townIndex
+                    onClicked: root.selectTown(index)
                 }
-                MouseArea { anchors.fill: parent; onClicked: root.selectTown(index) }
             }
         }
-    }
 
-    Text {
-        id: statusLine
-        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 20 }
-        text: root.status
-        visible: text !== ""
-        font.pixelSize: 26; color: "#444"; wrapMode: Text.Wrap
-    }
-
-    Flickable {
-        id: page
-        anchors { left: parent.left; right: parent.right; top: tabs.bottom; bottom: statusLine.top; margins: 30 }
-        clip: true
-        contentHeight: content.height
-        boundsBehavior: Flickable.StopAtBounds
-        visible: root.now !== null
-
-        Column {
-            id: content
-            width: page.width
-            spacing: 30
+        PageView {
+            id: page
+            anchors { left: parent.left; right: parent.right; top: tabs.bottom; topMargin: tabs.visible ? Theme.gap : 0; bottom: parent.bottom }
+            visible: root.now !== null
 
             // Right now
             Row {
@@ -189,96 +170,119 @@ Rectangle {
                     spacing: 6
                     Row {
                         spacing: 30
-                        Text {
+                        Label {
                             text: root.now ? root.now.temp + "°" : ""
-                            font.pixelSize: 140; font.bold: true
+                            font.pixelSize: 140; font.weight: Font.Bold
                         }
-                        Text {
+                        Label {
                             anchors.verticalCenter: parent.verticalCenter
                             text: root.now ? root.now.desc : ""
-                            font.pixelSize: 44
+                            font.pixelSize: Theme.headingSize
                         }
                     }
-                    Text {
+                    Label {
                         width: parent.width
                         text: root.now ? "Napkelte " + root.now.sunrise + " · napnyugta " + root.now.sunset : ""
                         font.pixelSize: 28; wrapMode: Text.Wrap
                     }
-                    Text {
+                    Label {
                         width: parent.width
                         visible: text !== ""
                         text: root.now ? root.now.front : ""
-                        font.pixelSize: 28; color: "#444"; wrapMode: Text.Wrap
+                        font.pixelSize: 28; wrapMode: Text.Wrap
                     }
                 }
             }
 
-            Rectangle { width: parent.width; height: 2; color: "black" }
-
-            // Hourly: swipe sideways
-            ListView {
-                id: hours
+            // Hourly, a page of hours at a time
+            Card {
                 width: parent.width
-                height: 260
-                orientation: ListView.Horizontal
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                model: root.hourly
-                delegate: Item {
-                    width: 150; height: hours.height
-                    Rectangle {
-                        visible: index > 0 && modelData.dayOffset !== root.hourly[index - 1].dayOffset
-                        width: 2; height: parent.height; color: "black"
+                height: 340
+                Item {
+                    id: hourHead
+                    anchors { left: parent.left; right: parent.right; top: parent.top; margins: 20; leftMargin: 28 }
+                    height: 64
+                    Label {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Óránként"
+                        font.pixelSize: 34; font.weight: Font.DemiBold
                     }
-                    Column {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        spacing: 4
-                        Text {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: index > 0 && modelData.dayOffset !== root.hourly[index - 1].dayOffset
-                                  ? root.dayLabel(modelData.dayOffset) : " "
-                            font.pixelSize: 22; font.bold: true
+                    Row {
+                        anchors.right: parent.right
+                        spacing: 12
+                        visible: root.hourPages > 1
+                        PillButton {
+                            width: 100; height: 64; fontSize: 44; label: "‹"
+                            onClicked: root.hourPage = Math.max(0, root.hourPage - 1)
                         }
-                        Text {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: modelData.hour
-                            font.pixelSize: 30
+                        PillButton {
+                            width: 100; height: 64; fontSize: 44; label: "›"
+                            onClicked: root.hourPage = Math.min(root.hourPages - 1, root.hourPage + 1)
                         }
-                        Image {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            width: 90; height: 90
-                            sourceSize { width: 90; height: 90 }
-                            source: modelData.icon
-                            asynchronous: true
-                        }
-                        Text {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: modelData.temp + "°"
-                            font.pixelSize: 38; font.bold: true
-                        }
-                        Text {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: root.shortWind(modelData.wind)
-                            font.pixelSize: 22; color: "#444"
-                        }
-                        Text {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            width: 140; horizontalAlignment: Text.AlignHCenter
-                            visible: modelData.alert !== ""
-                            text: modelData.alert
-                            font.pixelSize: 20; elide: Text.ElideRight
+                    }
+                }
+                Row {
+                    id: hours
+                    anchors { left: parent.left; right: parent.right; top: hourHead.bottom; margins: 12 }
+                    Repeater {
+                        model: root.hourly.slice(root.hourPage * root.hoursPerPage, (root.hourPage + 1) * root.hoursPerPage)
+                        Item {
+                            id: hour
+                            readonly property int at: root.hourPage * root.hoursPerPage + index
+                            readonly property bool newDay: at > 0 && modelData.dayOffset !== root.hourly[at - 1].dayOffset
+                            width: hours.width / root.hoursPerPage; height: 240
+                            Rectangle {
+                                visible: hour.newDay
+                                width: 2; height: parent.height; color: Theme.ink
+                            }
+                            Column {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                spacing: 4
+                                Label {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    text: hour.newDay ? root.dayLabel(modelData.dayOffset) : " "
+                                    font.pixelSize: 22; font.weight: Font.Bold
+                                }
+                                Label {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    text: modelData.hour
+                                    font.pixelSize: 30
+                                }
+                                Image {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    width: 80; height: 80
+                                    sourceSize { width: 80; height: 80 }
+                                    source: modelData.icon
+                                    asynchronous: true
+                                }
+                                Label {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    text: modelData.temp + "°"
+                                    font.pixelSize: 36; font.weight: Font.Bold
+                                }
+                                Label {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    text: root.shortWind(modelData.wind)
+                                    font.pixelSize: 22
+                                }
+                                Label {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    width: hour.width - 10; horizontalAlignment: Text.AlignHCenter
+                                    visible: modelData.alert !== ""
+                                    text: modelData.alert
+                                    font.pixelSize: 20; elide: Text.ElideRight
+                                }
+                            }
                         }
                     }
                 }
             }
-
-            Rectangle { width: parent.width; height: 2; color: "black" }
 
             // Daily
             Repeater {
                 model: root.daily
                 Column {
-                    width: content.width
+                    width: page.width
                     spacing: 10
                     Item {
                         width: parent.width
@@ -287,8 +291,8 @@ Rectangle {
                             id: dayCol
                             width: 210
                             anchors.verticalCenter: parent.verticalCenter
-                            Text { text: index === 0 ? "Ma" : index === 1 ? "Holnap" : modelData.dayName; font.pixelSize: 34; font.bold: true }
-                            Text { text: root.shortDate(modelData.date); font.pixelSize: 26; color: "#444" }
+                            Label { text: index === 0 ? "Ma" : index === 1 ? "Holnap" : modelData.dayName; font.pixelSize: 34; font.weight: Font.Bold }
+                            Label { text: root.shortDate(modelData.date); font.pixelSize: Theme.smallSize }
                         }
                         Image {
                             id: dayIcon
@@ -300,46 +304,44 @@ Rectangle {
                         }
                         Column {
                             anchors { left: dayIcon.right; leftMargin: 24; right: temps.left; rightMargin: 20; verticalCenter: parent.verticalCenter }
-                            Text { width: parent.width; text: modelData.desc; font.pixelSize: 30; elide: Text.ElideRight }
-                            Text {
+                            Label { width: parent.width; text: modelData.desc; font.pixelSize: 30; elide: Text.ElideRight }
+                            Label {
                                 width: parent.width
                                 visible: modelData.alerts.length > 0
                                 text: modelData.alerts.join(", ")
-                                font.pixelSize: 26; elide: Text.ElideRight
+                                font.pixelSize: Theme.smallSize; elide: Text.ElideRight
                             }
                         }
                         Row {
                             id: temps
                             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                             spacing: 20
-                            Text { width: 90; horizontalAlignment: Text.AlignRight; text: root.signed(modelData.max); font.pixelSize: 38; font.bold: true }
-                            Text { width: 90; horizontalAlignment: Text.AlignRight; text: root.signed(modelData.min); font.pixelSize: 38; color: "#555" }
+                            Label { width: 90; horizontalAlignment: Text.AlignRight; text: root.signed(modelData.max); font.pixelSize: 38; font.weight: Font.Bold }
+                            Label { width: 90; horizontalAlignment: Text.AlignRight; text: root.signed(modelData.min); font.pixelSize: 38 }
                         }
                     }
-                    Text {
+                    Label {
                         width: parent.width
                         visible: modelData.textTitle !== ""
                         text: modelData.textTitle
-                        font.pixelSize: 28; font.bold: true; wrapMode: Text.Wrap
+                        font.pixelSize: 28; font.weight: Font.Bold; wrapMode: Text.Wrap
                     }
-                    Text {
+                    Label {
                         width: parent.width
                         visible: modelData.text !== ""
                         text: modelData.text
-                        font.pixelSize: 26; wrapMode: Text.Wrap; lineHeight: 1.15
+                        font.pixelSize: Theme.smallSize; wrapMode: Text.Wrap; lineHeight: 1.15
                     }
-                    Rectangle { width: parent.width; height: 1; color: "#888" }
+                    Rectangle { width: parent.width; height: 2; color: Theme.ink }
                 }
             }
         }
-    }
 
-    component Button: Rectangle {
-        property alias label: caption.text
-        signal clicked
-        width: caption.width + 50; height: 70
-        border { width: 3; color: "black" } radius: 10
-        Text { id: caption; anchors.centerIn: parent; font.pixelSize: 30 }
-        MouseArea { anchors.fill: parent; onClicked: parent.clicked() }
+        Label {
+            anchors.centerIn: parent
+            visible: root.now === null
+            text: "Betöltés..."
+            font.pixelSize: 36
+        }
     }
 }

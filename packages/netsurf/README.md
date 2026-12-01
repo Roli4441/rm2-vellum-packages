@@ -6,6 +6,19 @@ with [AppLoad](https://github.com/asivery/rm-appload) integration.
 
 **Upstream:** https://github.com/alex0809/netsurf-reMarkable
 
+## Install
+
+Build the package from `VELBUILD` with Vellum's tooling, then:
+
+```sh
+scp netsurf-*.apk remarkable:/tmp/
+ssh remarkable /home/root/.vellum/bin/vellum add /tmp/netsurf-*.apk
+```
+
+For a quick manual test without packaging there is `install-netsurf.sh` in the repo root
+(run it on the tablet: `./install-netsurf.sh install|uninstall|status`).
+Refresh AppLoad afterwards.
+
 ## How it works
 
 After installation, NetSurf appears as an app in AppLoad. It runs as a

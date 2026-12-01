@@ -1,27 +1,28 @@
 <RCC>
     <qresource>
         <file>ui/main.qml</file>
-        <file>ui/Label.qml</file>
-        <file>ui/InkStroke.qml</file>
-        <file>ui/PillButton.qml</file>
+        <file alias="ui/Label.qml">../design/ui/Label.qml</file>
+        <file alias="ui/InkStroke.qml">../design/ui/InkStroke.qml</file>
+        <file alias="ui/PillButton.qml">../design/ui/PillButton.qml</file>
         <file>ui/Dates.js</file>
         <file>ui/Average.js</file>
         <file>ui/AverageCalculator.qml</file>
         <file>ui/img/logo.png</file>
-        <file>ui/fonts/Outfit-Regular.ttf</file>
-        <file>ui/fonts/Outfit-SemiBold.ttf</file>
-        <file>ui/fonts/Outfit-Bold.ttf</file>
+        <file alias="ui/fonts/Outfit-Regular.ttf">../design/ui/fonts/Outfit-Regular.ttf</file>
+        <file alias="ui/fonts/Outfit-SemiBold.ttf">../design/ui/fonts/Outfit-SemiBold.ttf</file>
+        <file alias="ui/fonts/Outfit-Bold.ttf">../design/ui/fonts/Outfit-Bold.ttf</file>
         <file>ui/LoginPage.qml</file>
         <file>ui/LoginField.qml</file>
-        <file>ui/Keyboard.qml</file>
+        <file alias="ui/Keyboard.qml">../design/ui/Keyboard.qml</file>
         <file>ui/AccountPage.qml</file>
         <file>ui/LessonRow.qml</file>
         <file>ui/LessonPage.qml</file>
         <file>ui/TodayPage.qml</file>
         <file>ui/WeekPage.qml</file>
-        <file>ui/Pager.qml</file>
+        <file alias="ui/Pager.qml">../design/ui/Pager.qml</file>
         <file>ui/GradesPage.qml</file>
         <file>ui/TasksPage.qml</file>
         <file>ui/AbsencesPage.qml</file>
+        <file alias="ui/Theme.js">../design/ui/Theme.js</file>
     </qresource>
 </RCC>

@@ -19,7 +19,7 @@ Két rész:
 Gmail fiókok beállítása. Mindkét fióknál kell a kétlépcsős azonosítás, utána app jelszót itt lehet kérni: https://myaccount.google.com/apppasswords
 
 ```
-ssh -i ~/.ssh/szbi_gcp szbi@34.138.28.151
+ssh <VM felhasználó>@<VM IP>
 sudo nano /etc/rm-mail.env
 #   MAIL_ACCOUNTS=elso@gmail.com:abcd efgh ijkl mnop,masodik@gmail.com:qrst uvwx yzab cdef
 sudo systemctl enable --now rm-mail

@@ -11,8 +11,8 @@ Item {
     signal submit(string text, string image)
 
     // A new conversation or session picks its settings here: each picker is
-    // { title, value, options: [{ id, name }] }, and one tap steps to the
-    // next option, so there is no list to scroll on e-ink.
+    // { title, value, options: [{ id, name }] }. A tap opens a menu of all its
+    // options over the page, paged like every list here, and a tap on one picks it.
     property bool isNew: false
     property bool canAttach: true // Claude Code sessions take no PDFs
     property var pickers: []
@@ -24,10 +24,11 @@ Item {
         const max = page.pickers.length > 2 ? 12 : 18
         return name.length > max ? name.slice(0, max - 1) + "…" : name
     }
-    function nextValue(p) {
-        const ids = p.options.map(x => x.id)
-        return ids.length ? ids[(ids.indexOf(p.value) + 1) % ids.length] : ""
-    }
+    // The picker whose menu is open, -1 when none.
+    property int menu: -1
+    readonly property var menuPicker: menu >= 0 && menu < pickers.length ? pickers[menu] : null
+    onVisibleChanged: if (!visible) menu = -1
+    onIsNewChanged: if (!isNew) menu = -1
 
     property bool typing: false
     property bool ownChange: false
@@ -62,7 +63,10 @@ Item {
                 height: choices.height
                 fontSize: page.pickers.length > 2 ? 28 : 30
                 label: modelData.title + ": " + page.optionName(modelData)
-                onClicked: page.pick(index, page.nextValue(modelData))
+                onClicked: {
+                    menuList.page = 0
+                    page.menu = index
+                }
             }
         }
     }
@@ -191,6 +195,66 @@ Item {
                 return
             const image = ink.count > 0 ? ink.toDataURL("image/png") : ""
             page.submit(page.draft.text, image)
+        }
+    }
+
+    // The open picker's options, over the whole page so nothing else is tappable.
+    Rectangle {
+        id: menuPanel
+        // A little past the edges, so no border of the page below peeks out.
+        anchors { fill: parent; margins: -8 }
+        visible: page.menuPicker !== null
+        color: "white"
+        MouseArea { anchors.fill: parent } // swallows taps meant for the page below
+        Item {
+            anchors { fill: parent; margins: 8 }
+
+            Label {
+                id: menuTitle
+                anchors { left: parent.left; verticalCenter: menuClose.verticalCenter }
+                text: page.menuPicker ? page.menuPicker.title + " választása" : ""
+                font.pixelSize: 44
+                font.weight: Font.Bold
+            }
+            PillButton {
+                id: menuClose
+                anchors { right: parent.right; top: parent.top }
+                width: 220; height: 88
+                label: "Bezár"
+                onClicked: page.menu = -1
+            }
+            Pager {
+                id: menuList
+                anchors { left: parent.left; right: parent.right; top: menuClose.bottom; topMargin: 28; bottom: parent.bottom }
+                items: page.menuPicker ? page.menuPicker.options : []
+                rowHeight: 128
+                // Room for the page buttons at the bottom.
+                perPage: Math.max(1, Math.floor((height - 112) / rowHeight))
+                delegate: Component {
+                    Item {
+                        readonly property bool current: page.menuPicker !== null
+                            && (row.id === page.menuPicker.value
+                                || (row.id === page.menuPicker.options[0].id && !page.menuPicker.options.some(o => o.id === page.menuPicker.value)))
+                        Card {
+                            anchors { fill: parent; bottomMargin: 20 }
+                            selected: parent.current
+                            onClicked: {
+                                const i = page.menu
+                                page.menu = -1
+                                page.pick(i, row.id)
+                            }
+                            Label {
+                                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: 36; rightMargin: 36 }
+                                elide: Text.ElideRight
+                                text: row.name
+                                font.pixelSize: 36
+                                font.weight: parent.selected ? Font.Bold : Font.Normal
+                                color: parent.selected ? "white" : "black"
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

@@ -1,19 +1,21 @@
 <RCC>
     <qresource>
+        <file alias="ui/Card.qml">../design/ui/Card.qml</file>
         <file>ui/ComposePage.qml</file>
         <file>ui/ConversationPage.qml</file>
         <file>ui/InkCanvas.qml</file>
-        <file>ui/InkStroke.qml</file>
-        <file>ui/Keyboard.qml</file>
-        <file>ui/Label.qml</file>
+        <file alias="ui/InkStroke.qml">../design/ui/InkStroke.qml</file>
+        <file alias="ui/Keyboard.qml">../design/ui/Keyboard.qml</file>
+        <file alias="ui/Label.qml">../design/ui/Label.qml</file>
         <file>ui/LibraryPage.qml</file>
         <file>ui/ListPage.qml</file>
         <file>ui/MessageItem.qml</file>
-        <file>ui/Pager.qml</file>
-        <file>ui/PillButton.qml</file>
+        <file alias="ui/Pager.qml">../design/ui/Pager.qml</file>
+        <file alias="ui/PillButton.qml">../design/ui/PillButton.qml</file>
         <file>ui/main.qml</file>
-        <file>ui/fonts/Outfit-Bold.ttf</file>
-        <file>ui/fonts/Outfit-Regular.ttf</file>
-        <file>ui/fonts/Outfit-SemiBold.ttf</file>
+        <file alias="ui/fonts/Outfit-Bold.ttf">../design/ui/fonts/Outfit-Bold.ttf</file>
+        <file alias="ui/fonts/Outfit-Regular.ttf">../design/ui/fonts/Outfit-Regular.ttf</file>
+        <file alias="ui/fonts/Outfit-SemiBold.ttf">../design/ui/fonts/Outfit-SemiBold.ttf</file>
+        <file alias="ui/Theme.js">../design/ui/Theme.js</file>
     </qresource>
 </RCC>
