@@ -147,7 +147,7 @@ do_install() {
         # Ha nincs a rendszeren, letöltjük a repoból
         echo "libevdev.so.2 nincs a rendszeren, letöltés a repoból..."
         if curl -sL -o "$APPDIR/libevdev.so.2" \
-            "https://raw.githubusercontent.com/Roli4441/rm2-vellum-packages/claude/vellum-package-manager-kgTeQ/packages/netsurf/libevdev.so.2"; then
+            "https://raw.githubusercontent.com/Roli4441/rm2-vellum-packages/main/packages/netsurf/libevdev.so.2"; then
             ok "libevdev.so.2 letöltve a repoból"
         else
             fail "libevdev.so.2 letöltése sikertelen!"
