@@ -1,0 +1,10 @@
+[Unit]
+Description=Local SOCKS5 proxy for the Messenger server's tunnel
+
+[Service]
+ExecStart=/home/root/rm-messenger-tunnel/rm-socks 127.0.0.1:1080
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
