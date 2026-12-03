@@ -67,20 +67,41 @@ function body(id) {
     return hit ? hit.value : null;
 }
 
-function setBody(id, blocks) {
+// later: the caller saves the list itself with flush(), once after many changes.
+function setBody(id, blocks, later) {
     Cache.save("hirek/body/" + id, blocks);
     if (all()[id]) {
-        items[id].offline = true;
-        persist();
+        // A page with nothing readable counts as a failed try, not as downloaded.
+        if (blocks.length) items[id].offline = true; else items[id].tries++;
+        if (!later) persist();
     }
 }
 
 // A download that failed; after three the article isn't fetched in the background again.
-function failed(id) {
+function failed(id, later) {
     if (all()[id]) {
         items[id].tries++;
-        persist();
+        if (!later) persist();
     }
+}
+
+function flush() {
+    if (items !== null) persist();
+}
+
+function unread() {
+    var n = 0;
+    var map = all();
+    for (var id in map) if (!map[id].read) n++;
+    return n;
+}
+
+// source "" means every source.
+function markAllRead(source) {
+    var map = all();
+    for (var id in map)
+        if (source === "" || map[id].source === source) map[id].read = true;
+    persist();
 }
 
 function markRead(id) {

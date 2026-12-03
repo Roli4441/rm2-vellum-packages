@@ -4,7 +4,7 @@ import "feeds.js" as Feeds
 import "store.js" as Store
 
 // Hírek: Telex and 444 on e-ink. The tablet downloads the feeds and the article
-// pages itself, keeps them in a local database and reads them offline.
+// pages itself, keeps them in the shared cache and reads them offline.
 AppWindow {
     id: root
 
@@ -15,6 +15,7 @@ AppWindow {
     property string status: ""
     property string updated: ""
     property bool busy: false
+    property int unread: 0
     // Each refresh gets a number; answers that belong to an older one are dropped.
     property int generation: 0
 
@@ -30,8 +31,15 @@ AppWindow {
         return d.toDateString() === new Date().toDateString() ? Qt.formatTime(d, "HH:mm") : Qt.formatDateTime(d, "MM.dd. HH:mm");
     }
 
+    // source "unread" is the tab of unread articles from every source.
     function reload() {
-        items = Store.list(source);
+        items = source === "unread" ? Store.list("").filter(function(i) { return !i.read; }) : Store.list(source);
+        unread = Store.unread();
+    }
+
+    function markAllRead() {
+        Store.markAllRead(source === "unread" ? "" : source);
+        reload();
     }
 
     // GET with a time limit; XMLHttpRequest has none of its own here.
@@ -84,34 +92,43 @@ AppWindow {
                 Store.setMeta("updated", root.updated);
             }
             root.reload();
-            if (errors.length) {
-                root.status = "Hiba: " + errors.join(" · ");
+            var problem = errors.length
+                ? "Hiba: " + errors.join(" · ") + (root.updated ? " · mentett adat: " + root.updated : "") : "";
+            if (errors.length === Feeds.SOURCES.length) {
+                root.status = problem;
                 root.busy = false;
             } else {
-                prefetch(gen);
+                prefetch(gen, problem);
             }
         }
         next();
     }
 
     // Downloads the text of every article that doesn't have it yet, one at a time.
-    function prefetch(gen) {
+    // endStatus: what the status line says afterwards (a feed's error, or nothing).
+    function prefetch(gen, endStatus) {
         var todo = Store.missing(80);
         var n = 0;
+        function stop(status) {
+            Store.flush();
+            root.busy = false;
+            root.status = status;
+            root.reload();
+        }
         function next() {
             if (gen !== root.generation) return;
-            if (n >= todo.length) {
-                root.busy = false;
-                root.status = "";
-                root.reload();
-                return;
-            }
+            if (n >= todo.length) return stop(endStatus);
             var it = todo[n++];
             root.status = "Cikkek letöltése offline olvasáshoz: " + n + " / " + todo.length;
             get(it.link, gen, function(html) {
-                Store.setBody(it.id, Feeds.parseArticle(html, it.link));
+                Store.setBody(it.id, Feeds.parseArticle(html, it.link), true);
                 next();
-            }, function() { Store.failed(it.id); next(); });
+            }, function(err) {
+                // The wifi went away: stop, the rest would only wait for a timeout each.
+                if (err.indexOf("HTTP") !== 0) return stop("Hiba: " + err + " · a többi cikk a következő frissítéskor jön");
+                Store.failed(it.id, true);
+                next();
+            });
         }
         next();
     }
@@ -119,6 +136,8 @@ AppWindow {
     function open(item) {
         article = item;
         blocks = Store.body(item.id);
+        // An empty text is a download that found nothing: worth another try.
+        if (blocks !== null && blocks.length === 0) blocks = null;
         Store.markRead(item.id);
         reader.toTop();
         // Not downloaded yet: try now, while it's being looked at.
@@ -145,7 +164,7 @@ AppWindow {
         closeArticle();
     }
 
-    onSourceChanged: reload()
+    onSourceChanged: { pager.page = 0; reload(); }
     Component.onCompleted: { updated = Store.getMeta("updated"); reload(); refresh(); }
     // Fresh news while the app stays open.
     Timer { interval: 30 * 60 * 1000; repeat: true; running: true; onTriggered: root.refresh() }
@@ -156,8 +175,15 @@ AppWindow {
         status: root.article
             ? [root.article.category, root.article.author, root.when(root.article.date)].filter(function(s) { return s; }).join(" · ")
             : root.status !== "" ? root.status
-            : root.updated !== "" ? "Frissítve: " + root.updated + " · " + root.items.length + " cikk" : ""
+            : root.updated !== "" ? "Frissítve: " + root.updated + " · " + root.items.length + " cikk · "
+                + root.unread + " olvasatlan" : ""
 
+        PillButton {
+            width: 300
+            visible: !root.article && root.unread > 0 && !root.busy
+            label: "Mind olvasott"
+            onClicked: root.markAllRead()
+        }
         PillButton {
             width: 240
             visible: !root.article
@@ -188,9 +214,9 @@ AppWindow {
             visible: !root.article
             spacing: 16
             Repeater {
-                model: [{ id: "", name: "Mind" }].concat(Feeds.SOURCES)
+                model: [{ id: "", name: "Mind" }, { id: "unread", name: "Olvasatlan" }].concat(Feeds.SOURCES)
                 PillButton {
-                    width: 200
+                    width: modelData.id === "unread" ? 260 : 200
                     label: modelData.name
                     selected: root.source === modelData.id
                     onClicked: root.source = modelData.id
@@ -198,6 +224,7 @@ AppWindow {
             }
         }
         Pager {
+            id: pager
             anchors { left: parent.left; right: parent.right; top: tabs.bottom; topMargin: Theme.gap; bottom: parent.bottom }
             visible: !root.article
             items: root.items
@@ -239,7 +266,7 @@ AppWindow {
         Label {
             anchors.centerIn: parent
             visible: !root.article && root.items.length === 0
-            text: root.busy ? "Letöltés..." : "Még nincs cikk. Wifin nyomd meg a Frissítést."
+            text: root.busy ? "Letöltés..." : root.source === "unread" ? "Mindent elolvastál." : "Még nincs cikk. Wifin nyomd meg a Frissítést."
             font.pixelSize: 36
         }
 

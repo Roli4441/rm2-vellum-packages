@@ -17,8 +17,9 @@ AppWindow {
     property var daily: []
     property string status: ""
     // When the data on screen was downloaded; it stays while offline or refreshing.
-    property string savedAt: ""
-    readonly property string savedNote: now ? " · mentett adat: " + savedAt : ""
+    property double savedMs: 0
+    property double lastTryMs: 0
+    function savedNote() { return now ? " · mentett adat: " + Cache.when(savedMs) : ""; }
     // The hourly forecast, a page of hours at a time.
     property int hourPage: 0
     readonly property int hoursPerPage: 8
@@ -42,7 +43,7 @@ AppWindow {
 
     function fail(message) {
         timeout.stop();
-        status = "Hiba: " + message + savedNote;
+        status = "Hiba: " + message + savedNote();
     }
 
     // XMLHttpRequest has no timeout of its own here; without this a hung request leaves "Frissítés…" forever.
@@ -55,7 +56,8 @@ AppWindow {
     function refresh() {
         var gen = ++generation;
         var name = town;
-        status = "Frissítés…" + savedNote;
+        status = "Frissítés…" + savedNote();
+        lastTryMs = Date.now();
         timeout.restart();
         get(Idokep.currentUrl(name), gen, function(html) {
             var current = Idokep.parseCurrent(html, name);
@@ -65,11 +67,10 @@ AppWindow {
                 root.hourly = f.hourly;
                 root.daily = f.daily;
                 Cache.save("idokep/" + name, { now: current, hourly: f.hourly, daily: f.daily });
-                root.savedAt = Qt.formatTime(new Date(), "HH:mm");
+                root.savedMs = Date.now();
                 timeout.stop();
                 root.status = "Frissítve " + Qt.formatTime(new Date(), "HH:mm") + " · forrás: idokep.hu";
-                page.toTop();
-                root.hourPage = 0;
+                root.hourPage = Math.min(root.hourPage, root.hourPages - 1);
             });
         });
     }
@@ -86,8 +87,18 @@ AppWindow {
         now = hit ? hit.value.now : null;
         hourly = hit ? hit.value.hourly : [];
         daily = hit ? hit.value.daily : [];
-        savedAt = hit ? Cache.when(hit.saved) : "";
+        savedMs = hit ? hit.saved : 0;
         hourPage = 0;
+        page.toTop();
+    }
+
+    // The day's own number decides, so a saved forecast opened the next day isn't mislabelled.
+    function dayTitle(d) {
+        var t = new Date();
+        var n = parseInt(d.dayNum, 10);
+        if (n === t.getDate()) return "Ma";
+        t.setDate(t.getDate() + 1);
+        return n === t.getDate() ? "Holnap" : d.dayName;
     }
 
     // "Gyenge északkeleti szél" -> "gyenge ÉK"
@@ -117,8 +128,12 @@ AppWindow {
 
     Component.onCompleted: { showSaved(); refresh(); }
 
-    // Refresh by itself while the app stays open.
-    Timer { interval: 30 * 60 * 1000; repeat: true; running: true; onTriggered: root.refresh() }
+    // Refresh by itself while the app stays open. Checked every minute against the clock,
+    // because a timer doesn't count the time the tablet slept.
+    Timer {
+        interval: 60000; repeat: true; running: true
+        onTriggered: if (Date.now() - root.lastTryMs > 30 * 60 * 1000) root.refresh()
+    }
 
     Header {
         id: header
@@ -197,7 +212,7 @@ AppWindow {
             // Hourly, a page of hours at a time
             Card {
                 width: parent.width
-                height: 340
+                height: 372
                 Item {
                     id: hourHead
                     anchors { left: parent.left; right: parent.right; top: parent.top; margins: 20; leftMargin: 28 }
@@ -211,12 +226,19 @@ AppWindow {
                         anchors.right: parent.right
                         spacing: 12
                         visible: root.hourPages > 1
+                        Label {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: (root.hourPage + 1) + " / " + root.hourPages
+                            font.pixelSize: Theme.smallSize
+                        }
                         PillButton {
                             width: 100; height: 64; fontSize: 44; label: "‹"
+                            enabled: root.hourPage > 0
                             onClicked: root.hourPage = Math.max(0, root.hourPage - 1)
                         }
                         PillButton {
                             width: 100; height: 64; fontSize: 44; label: "›"
+                            enabled: root.hourPage < root.hourPages - 1
                             onClicked: root.hourPage = Math.min(root.hourPages - 1, root.hourPage + 1)
                         }
                     }
@@ -230,7 +252,7 @@ AppWindow {
                             id: hour
                             readonly property int at: root.hourPage * root.hoursPerPage + index
                             readonly property bool newDay: at > 0 && modelData.dayOffset !== root.hourly[at - 1].dayOffset
-                            width: hours.width / root.hoursPerPage; height: 240
+                            width: hours.width / root.hoursPerPage; height: 270
                             Rectangle {
                                 visible: hour.newDay
                                 width: 2; height: parent.height; color: Theme.ink
@@ -240,7 +262,7 @@ AppWindow {
                                 spacing: 4
                                 Label {
                                     anchors.horizontalCenter: parent.horizontalCenter
-                                    text: hour.newDay ? root.dayLabel(modelData.dayOffset) : " "
+                                    text: hour.newDay || (index === 0 && modelData.dayOffset > 0) ? root.dayLabel(modelData.dayOffset) : " "
                                     font.pixelSize: 22; font.weight: Font.Bold
                                 }
                                 Label {
@@ -291,7 +313,7 @@ AppWindow {
                             id: dayCol
                             width: 210
                             anchors.verticalCenter: parent.verticalCenter
-                            Label { text: index === 0 ? "Ma" : index === 1 ? "Holnap" : modelData.dayName; font.pixelSize: 34; font.weight: Font.Bold }
+                            Label { text: root.dayTitle(modelData); font.pixelSize: 34; font.weight: Font.Bold }
                             Label { text: root.shortDate(modelData.date); font.pixelSize: Theme.smallSize }
                         }
                         Image {
@@ -340,7 +362,7 @@ AppWindow {
         Label {
             anchors.centerIn: parent
             visible: root.now === null
-            text: "Betöltés..."
+            text: root.status.indexOf("Hiba") === 0 ? "Nincs mentett adat. Wifin nyomd meg a Frissítést." : "Betöltés..."
             font.pixelSize: 36
         }
     }
