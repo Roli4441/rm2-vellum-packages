@@ -595,8 +595,8 @@ class FontSet:
 
 import json
 
-def fetch_weather(lat=WEATHER_LAT, lon=WEATHER_LON):
-    """Fetch current weather from Open-Meteo. Returns dict or None."""
+def fetch_weather(lat=WEATHER_LAT, lon=WEATHER_LON, days=1):
+    """Fetch current weather and a daily forecast from Open-Meteo. Returns dict or None."""
     url = (
         "https://api.open-meteo.com/v1/forecast?"
         "latitude={}&longitude={}"
@@ -605,15 +605,15 @@ def fetch_weather(lat=WEATHER_LAT, lon=WEATHER_LON):
         "cloud_cover,precipitation"
         "&daily=temperature_2m_max,temperature_2m_min,weather_code,"
         "sunrise,sunset,uv_index_max,precipitation_sum"
-        "&timezone=Europe%2FBudapest&forecast_days=1"
-    ).format(lat, lon)
+        "&timezone=auto&forecast_days={}"
+    ).format(lat, lon, max(1, min(16, days)))
     try:
-        ctx = ssl._create_unverified_context()
+        ctx = ssl.create_default_context()
         req = urllib.request.Request(url, headers={"User-Agent": "remarkable-calendar/1.0"})
         with urllib.request.urlopen(req, timeout=15, context=ctx) as resp:
             return json.loads(resp.read().decode())
     except Exception as e:
-        print("Weather fetch failed: " + str(e), file=sys.stderr)
+        print("Weather fetch failed: " + _why(e), file=sys.stderr)
         return None
 
 
@@ -716,11 +716,6 @@ FAKE_UTC_CALENDARS = set()
 
 def fetch_ics(url, timeout=30):
     ctx = ssl.create_default_context()
-    try:
-        ctx.check_hostname = True
-        ctx.verify_mode = ssl.CERT_REQUIRED
-    except Exception:
-        ctx = ssl._create_unverified_context()
     req = urllib.request.Request(url, headers={"User-Agent": "remarkable-calendar/1.0"})
     with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
         text = resp.read().decode("utf-8", errors="replace")
@@ -767,8 +762,9 @@ def _dav(url, method, auth, body, depth, timeout=30):
 
 
 def fetch_caldav(home_url, user, password, start_date, end_date):
-    """Return the ICS text of every event calendar under home_url
-    (e.g. https://cloud/remote.php/dav/calendars/<user>/) between the dates.
+    """Return (ICS text, failed) for every event calendar under home_url
+    (e.g. https://cloud/remote.php/dav/calendars/<user>/) between the dates;
+    failed counts the calendars that could not be read.
     Subscribed (webcal) calendars are fetched from their source URL."""
     auth = base64.b64encode((user + ":" + password).encode()).decode()
     home_url = home_url.rstrip("/") + "/"
@@ -778,6 +774,7 @@ def fetch_caldav(home_url, user, password, start_date, end_date):
     report = _REPORT.format(s=s, e=e).encode()
 
     texts = []
+    failed = 0
     for resp in _dav(home_url, "PROPFIND", auth, _PROPFIND, "1").findall("d:response", _NS):
         href = resp.findtext("d:href", "", _NS)
         prop = resp.find("d:propstat/d:prop", _NS)
@@ -790,7 +787,7 @@ def fetch_caldav(home_url, user, password, start_date, end_date):
             if rtype is not None and rtype.find("cs:subscribed", _NS) is not None:
                 src = prop.findtext("cs:source/d:href", "", _NS)
                 if src:
-                    texts.append(fetch_ics(src.replace("webcal://", "https://", 1)))
+                    texts.append(fetch_ics(re.sub(r"^webcals?://", "https://", src)))
                     print("  calendar: " + name + " (subscription)")
                 continue
             if rtype is None or rtype.find("c:calendar", _NS) is None:
@@ -809,8 +806,15 @@ def fetch_caldav(home_url, user, password, start_date, end_date):
             print("  calendar: {} ({} events)".format(name, n))
         except Exception as ex:
             # One broken calendar must not blank the whole screen.
-            print("  calendar: {} failed: {}".format(name, ex), file=sys.stderr)
-    return "\n".join(texts)
+            failed += 1
+            print("  calendar: {} failed: {}".format(name, _why(ex)), file=sys.stderr)
+    return "\n".join(texts), failed
+
+
+def _why(ex):
+    """An error for the journal without its message, which can quote a private URL."""
+    code = getattr(ex, "code", None)
+    return type(ex).__name__ + (" {}".format(code) if isinstance(code, int) else "")
 
 
 def utc_as_local(ics):
@@ -825,7 +829,18 @@ def _unfold(text):
     return re.sub(r"\r?\n[ \t]", "", text)
 
 
-def _parse_dt(value):
+def _zone(tzid):
+    """tzinfo for a TZID, or None when the device has no zone data for it."""
+    try:
+        import zoneinfo
+        return zoneinfo.ZoneInfo(tzid)
+    except Exception:
+        return None
+
+
+def _parse_dt(value, tzid=""):
+    """A date, or a naive datetime in the device's local time.
+    Raises ValueError on a value that is neither."""
     if ":" in value:
         value = value.rsplit(":", 1)[-1]
     value = value.strip()
@@ -833,16 +848,22 @@ def _parse_dt(value):
     value = value.rstrip("Z")
     if "T" in value:
         dt = datetime.datetime.strptime(value, "%Y%m%dT%H%M%S")
-        if utc:  # convert to the device's local time (naive)
-            dt = dt.replace(tzinfo=datetime.timezone.utc).astimezone().replace(tzinfo=None)
+        zone = datetime.timezone.utc if utc else (_zone(tzid) if tzid else None)
+        if zone is not None:  # convert to the device's local time (naive)
+            dt = dt.replace(tzinfo=zone).astimezone().replace(tzinfo=None)
         return dt
-    if len(value) >= 8:
+    if len(value) == 8 and value.isdigit():
         return datetime.date(int(value[:4]), int(value[4:6]), int(value[6:8]))
-    return None
+    raise ValueError("bad date")
 
 
 def _decode(value):
-    return value.replace("\\n", " ").replace("\\N", " ").replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\").strip()
+    """Unescape an ICS text value; an escaped newline stays a newline."""
+    return re.sub(r"\\([nN,;\\])", lambda m: "\n" if m.group(1) in "nN" else m.group(1), value).strip()
+
+
+def _one_line(value):
+    return " ".join(_decode(value).split())
 
 
 def _parse_rrule(s):
@@ -854,19 +875,80 @@ def _parse_rrule(s):
     return parts
 
 
-def _expand_recurring(event, start, end):
+_WEEKDAYS = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
+
+
+def _month_days(year, month):
+    nxt = datetime.date(year + month // 12, month % 12 + 1, 1)
+    return (nxt - datetime.timedelta(days=1)).day
+
+
+def _period_dates(freq, interval, base, byday, bymonthday, k):
+    """(first day of the k-th period, the rule's dates in it), sorted."""
+    if freq == "DAILY":
+        d = base + datetime.timedelta(days=k * interval)
+        return d, [d] if not byday or any(wd == d.weekday() for _, wd in byday) else []
+    if freq == "WEEKLY":
+        ws = base - datetime.timedelta(days=base.weekday()) + datetime.timedelta(weeks=k * interval)
+        wds = sorted(set(wd for _, wd in byday)) or [base.weekday()]
+        return ws, [ws + datetime.timedelta(days=wd) for wd in wds]
+    if freq == "MONTHLY":
+        m = base.year * 12 + base.month - 1 + k * interval
+        y, mo = m // 12, m % 12 + 1
+        n_days = _month_days(y, mo)
+        days = set()
+        if byday:
+            for n, wd in byday:
+                hits = [d for d in range(1, n_days + 1) if datetime.date(y, mo, d).weekday() == wd]
+                if n == 0:
+                    days.update(hits)
+                elif -len(hits) <= n <= len(hits):
+                    days.add(hits[n - 1 if n > 0 else n])
+        else:
+            for d in bymonthday or [base.day]:
+                d = d if d > 0 else n_days + 1 + d
+                if 1 <= d <= n_days:  # a month without that day is skipped, not moved
+                    days.add(d)
+        return datetime.date(y, mo, 1), [datetime.date(y, mo, d) for d in sorted(days)]
+    if freq == "YEARLY":
+        y = base.year + k * interval
+        try:
+            return datetime.date(y, 1, 1), [base.replace(year=y)]
+        except ValueError:  # Feb 29
+            return datetime.date(y, 1, 1), []
+    return None, []
+
+
+def _expand_recurring(event, start, end, overrides=frozenset()):
+    """overrides: (uid, start) of occurrences that have an event of their own."""
     rrule = event.get("rrule")
     if not rrule:
         return [event]
     parts = _parse_rrule(rrule)
     freq = parts.get("FREQ", "")
-    interval = int(parts.get("INTERVAL", "1"))
-    count = int(parts["COUNT"]) if "COUNT" in parts else None
+
+    def number(key):
+        try:
+            return int(parts[key])
+        except (KeyError, ValueError):
+            return None
+    interval = max(1, number("INTERVAL") or 1)
+    count = number("COUNT")
     until = None
     if "UNTIL" in parts:
-        until = _parse_dt(parts["UNTIL"])
+        try:
+            until = _parse_dt(parts["UNTIL"])
+        except ValueError:
+            until = None
         if isinstance(until, datetime.datetime):
             until = until.date()
+    byday = []
+    for tok in parts.get("BYDAY", "").upper().split(","):
+        m = re.match(r"^([+-]?\d+)?(MO|TU|WE|TH|FR|SA|SU)$", tok.strip())
+        if m:
+            byday.append((int(m.group(1) or 0), _WEEKDAYS.index(m.group(2))))
+    bymonthday = [int(t) for t in parts.get("BYMONTHDAY", "").split(",")
+                  if re.match(r"^[+-]?\d+$", t.strip())]
 
     dt_start = event["dtstart"]
     is_dt = isinstance(dt_start, datetime.datetime)
@@ -881,83 +963,122 @@ def _expand_recurring(event, start, end):
     else:
         dur = datetime.timedelta(days=1) if not is_dt else datetime.timedelta(hours=1)
 
+    exdates = event.get("exdates", ())
+    uid = event.get("uid", "")
+    # An occurrence that began before the window can still reach into it.
+    lo = start - datetime.timedelta(days=max(0, dur.days) + 1)
+    last = min(end, until) if until else end
+
+    # Without COUNT nothing depends on the old occurrences: start near the window.
+    k = 0
+    if count is None and lo > base:
+        gap = (lo - base).days
+        months = (lo.year - base.year) * 12 + lo.month - base.month
+        k = {"DAILY": gap // interval, "WEEKLY": gap // (7 * interval) - 1,
+             "MONTHLY": months // interval - 1,
+             "YEARLY": (lo.year - base.year) // interval - 1}.get(freq, 0)
+        k = max(0, k)
+
     results = []
-    cur = base
     n = 0
-    for _ in range(1000):
-        if cur > end:
+    for k in range(k, k + 200000):
+        period, dates = _period_dates(freq, interval, base, byday, bymonthday, k)
+        if period is None or period > last or (count is not None and n >= count):
             break
-        if until and cur > until:
-            break
-        if count is not None and n >= count:
-            break
-        if cur >= start:
+        for cur in dates:
+            if cur < base or cur > last:
+                continue
+            if count is not None and n >= count:
+                break
+            n += 1
+            if cur < lo:
+                continue
+            occ_start = datetime.datetime.combine(cur, dt_start.time()) if is_dt else cur
+            if occ_start in exdates or cur in exdates:
+                continue
+            if (uid, occ_start) in overrides or (uid, cur) in overrides:
+                continue
             occ = dict(event)
-            if is_dt:
-                occ["dtstart"] = datetime.datetime.combine(cur, dt_start.time())
-                occ["dtend"] = occ["dtstart"] + dur
-            else:
-                occ["dtstart"] = cur
-                occ["dtend"] = cur + dur
+            occ["dtstart"] = occ_start
+            occ["dtend"] = occ_start + dur
             occ.pop("rrule", None)
             results.append(occ)
-        n += 1
-        if freq == "DAILY":
-            cur += datetime.timedelta(days=interval)
-        elif freq == "WEEKLY":
-            cur += datetime.timedelta(weeks=interval)
-        elif freq == "MONTHLY":
-            m = cur.month + interval
-            y = cur.year + (m - 1) // 12
-            m = (m - 1) % 12 + 1
-            cur = cur.replace(year=y, month=m, day=min(cur.day, 28))
-        elif freq == "YEARLY":
-            try:
-                cur = cur.replace(year=cur.year + interval)
-            except ValueError:
-                cur = cur.replace(year=cur.year + interval, day=28)
-        else:
-            break
     return results
 
 
 def parse_ics(text, start_date, end_date):
     text = _unfold(text)
-    events = []
+    raw = []
+    overrides = set()  # (uid, original start) of moved or cancelled occurrences
     in_ev = False
+    nested = 0         # inside a VALARM or other sub-component of the event
     cur = {}
+    skipped = 0
     for line in text.splitlines():
         line = line.strip()
         if line == "BEGIN:VEVENT":
             in_ev = True
+            nested = 0
             cur = {}
         elif line == "END:VEVENT" and in_ev:
             in_ev = False
-            if "dtstart" in cur and "summary" in cur:
-                for evt in _expand_recurring(cur, start_date, end_date):
-                    evt["all_day"] = not isinstance(evt["dtstart"], datetime.datetime)
-                    first, last = _event_days(evt)
-                    if first <= end_date and last >= start_date:
-                        events.append(evt)
-        elif in_ev:
+            if cur.get("bad"):
+                skipped += 1
+                continue
+            if "recurrence_id" in cur:
+                overrides.add((cur.get("uid", ""), cur["recurrence_id"]))
+            if "dtstart" in cur and "summary" in cur and not cur.get("cancelled"):
+                raw.append(cur)
+        elif in_ev and line.startswith("BEGIN:"):
+            nested += 1
+        elif in_ev and line.startswith("END:"):
+            nested = max(0, nested - 1)
+        elif in_ev and not nested:
             if ":" in line:
                 key_part = line[:line.index(":")]
                 val = line[line.index(":") + 1:]
             else:
                 continue
             key = key_part.split(";")[0].upper()
-            if key == "SUMMARY":
-                cur["summary"] = _decode(val)
-            elif key == "DTSTART":
-                cur["dtstart"] = _parse_dt(val)
-            elif key == "DTEND":
-                cur["dtend"] = _parse_dt(val)
-            elif key == "LOCATION":
-                cur["location"] = _decode(val)
-            elif key == "DESCRIPTION":
-                cur["description"] = _decode(val)
-            elif key == "RRULE":
-                cur["rrule"] = val
+            tz = re.search(r";TZID=\"?([^;:\"]+)", key_part, re.I)
+            tzid = tz.group(1) if tz else ""
+            try:
+                if key == "SUMMARY":
+                    cur["summary"] = _one_line(val)
+                elif key == "DTSTART":
+                    cur["dtstart"] = _parse_dt(val, tzid)
+                elif key == "DTEND":
+                    cur["dtend"] = _parse_dt(val, tzid)
+                elif key == "LOCATION":
+                    cur["location"] = _one_line(val)
+                elif key == "DESCRIPTION":
+                    cur["description"] = _decode(val)
+                elif key == "RRULE":
+                    cur["rrule"] = val
+                elif key == "UID":
+                    cur["uid"] = val.strip()
+                elif key == "RECURRENCE-ID":
+                    cur["recurrence_id"] = _parse_dt(val, tzid)
+                elif key == "EXDATE":
+                    cur.setdefault("exdates", set()).update(
+                        _parse_dt(v, tzid) for v in val.split(",") if v.strip())
+                elif key == "STATUS":
+                    cur["cancelled"] = val.strip().upper() == "CANCELLED"
+            except (ValueError, TypeError, OverflowError):
+                cur["bad"] = True  # one malformed event must not stop the update
+
+    events = []
+    for cur in raw:
+        try:
+            for evt in _expand_recurring(cur, start_date, end_date, overrides):
+                evt["all_day"] = not isinstance(evt["dtstart"], datetime.datetime)
+                first, last = _event_days(evt)
+                if first <= end_date and last >= start_date:
+                    events.append(evt)
+        except (ValueError, TypeError, OverflowError):
+            skipped += 1
+    if skipped:
+        print("Skipped {} malformed event(s)".format(skipped), file=sys.stderr)
 
     def sortk(e):
         dt = e["dtstart"]
@@ -974,6 +1095,7 @@ def parse_ics(text, start_date, end_date):
 
 def _truncate(fonts, font, text, max_w):
     """Truncate text to fit within max_w pixels."""
+    text = text[:200]  # a long description must not be measured letter by letter
     if font.text_width(text) <= max_w:
         return text
     while len(text) > 1 and font.text_width(text + "...") > max_w:
@@ -1008,6 +1130,24 @@ HU_MONTHS = ["január", "február", "március", "április", "május", "június",
 HU_MONTHS_SHORT = ["jan.", "febr.", "márc.", "ápr.", "máj.", "jún.", "júl.",
                    "aug.", "szept.", "okt.", "nov.", "dec."]
 HU_COMPASS = ["É", "ÉK", "K", "DK", "D", "DNy", "Ny", "ÉNy"]
+
+
+def _num(d, key, default=0):
+    """d[key], or default when it is missing or null."""
+    v = d.get(key)
+    return v if isinstance(v, (int, float)) else default
+
+
+def _battery():
+    """Battery charge in percent, or None when the device doesn't tell."""
+    try:
+        import glob
+        for path in sorted(glob.glob("/sys/class/power_supply/*/capacity")):
+            with open(path) as fh:
+                return max(0, min(100, int(fh.read().strip())))
+    except Exception:
+        pass
+    return None
 
 
 def _hu_date(d, short=False):
@@ -1054,7 +1194,7 @@ def _event_detail(evt):
         parts.append(evt["location"])
     desc = re.sub(r"<[^>]+>", "", evt.get("description", "")).strip()
     if desc:
-        parts.append(desc.split("\n")[0].strip())
+        parts.append(next(l.strip() for l in desc.split("\n") if l.strip()))
     return "  ·  ".join(p for p in parts if p)
 
 
@@ -1152,27 +1292,30 @@ def _draw_mascot(f, img, right, base_y, lines):
 
 def render_calendar(events, today, output_path, days_to_show=DAYS_TO_SHOW,
                     w_lat=WEATHER_LAT, w_lon=WEATHER_LON, w_city=WEATHER_CITY,
-                    status="", now=None):
+                    status="", now=None, battery=None):
     now = now or datetime.datetime.now()
     img = Image(SCREEN_W, SCREEN_H)
     f = FontSet()
     L, R = MARGIN, SCREEN_W - MARGIN
 
-    weather = fetch_weather(w_lat, w_lon) or {}
+    weather = fetch_weather(w_lat, w_lon, days_to_show) or {}
     cur = weather.get("current")
-    daily = weather.get("daily", {})
+    daily = weather.get("daily") or {}
+
+    def forecast(key, i=0):
+        v = daily.get(key) or []
+        return v[i] if i < len(v) else None
 
     def first(key):
-        v = daily.get(key) or [None]
-        return v[0]
+        return forecast(key)
 
     # ── Header: day name, date, current weather ─────────────────────
     y = MARGIN
     f.put(f.title, img, L - 4, y, HU_DAYS[today.weekday()], BLACK)
     f.put(f.date, img, L, y + 112, "{}. {}".format(today.year, _hu_date(today)), DGRAY)
     if cur:
-        code = cur.get("weather_code", 3)
-        temp = _deg(cur.get("temperature_2m", 0))
+        code = _num(cur, "weather_code", 3)
+        temp = _deg(_num(cur, "temperature_2m"))
         tw = f.put_right(f.temp, img, R, y + 4, temp, BLACK)
         icon = 120
         _draw_weather_icon(img, R - tw - icon - 20, y, _weather_icon_type(code), icon)
@@ -1195,28 +1338,58 @@ def render_calendar(events, today, output_path, days_to_show=DAYS_TO_SHOW,
                 by_day[d].append(evt)
 
     footer_y = SCREEN_H - MARGIN - 24
-    bottom = footer_y - 92 - MASCOT_H   # mascot and weather strip live below
+    # The mascot (with its "Z" above the head) and the weather strip live below.
+    bottom = footer_y - 92 - MASCOT_H - 30
     time_w = f.width(f.time, "00:00 – 00:00") + 26
     row_h = 54
 
-    for d in days:
+    def day_name(d):
+        if d == today:
+            return "Ma"
+        if d == today + datetime.timedelta(days=1):
+            return "Holnap"
+        return HU_DAYS[d.weekday()]
+
+    # Runs of two or more empty days become one row, so more days fit.
+    rows, i = [], 0
+    while i < len(days):
+        j = i
+        if days[i] != today and not by_day[days[i]]:
+            while j + 1 < len(days) and not by_day[days[j + 1]]:
+                j += 1
+        rows.append((days[i], days[j]))
+        i = j + 1
+
+    for d, d_last in rows:
         evs = by_day[d]
         if y + row_h > bottom:
             break
+        if d_last != d:
+            lw = f.put(f.heading, img, L, y + 8, day_name(d) + " – " + day_name(d_last), BLACK)
+            dates = _hu_date(d, short=True) + " – " + (
+                "{}.".format(d_last.day) if d_last.month == d.month else _hu_date(d_last, short=True))
+            f.put(f.hdate, img, L + lw + 16, y + 14, dates, DGRAY)
+            f.put_right(f.small, img, R, y + 16, "nincs esemény", MGRAY)
+            y += row_h
+            img.hline(L, y - 6, R - L, MGRAY, 2)
+            y += 16
+            continue
         is_today = d == today
         if is_today:
             img.rect(L, y, R - L, row_h, BLACK)
             col, sub, pad = WHITE, LGRAY, 18
         else:
             col, sub, pad = BLACK, DGRAY, 0
-        if is_today:
-            label = "Ma"
-        elif d == today + datetime.timedelta(days=1):
-            label = "Holnap"
-        else:
-            label = HU_DAYS[d.weekday()]
-        lw = f.put(f.heading, img, L + pad, y + 8, label, col)
-        f.put(f.hdate, img, L + pad + lw + 16, y + 14, _hu_date(d, short=True), sub)
+        lw = f.put(f.heading, img, L + pad, y + 8, day_name(d), col)
+        dw = f.put(f.hdate, img, L + pad + lw + 16, y + 14, _hu_date(d, short=True), sub)
+        # The day's forecast after the date; today's is in the header already.
+        di = (d - today).days
+        t_hi, t_lo = forecast("temperature_2m_max", di), forecast("temperature_2m_min", di)
+        d_code = forecast("weather_code", di)
+        if not is_today and None not in (t_hi, t_lo, d_code):
+            fx = L + pad + lw + 16 + dw + 26
+            _draw_weather_icon(img, fx, y + 6, _weather_icon_type(d_code), 40)
+            f.put(f.small, img, fx + 50, y + 16, "{} / {}".format(_deg(t_hi), _deg(t_lo)), DGRAY)
         if not evs:
             f.put_right(f.small, img, R - pad, y + 16, "nincs esemény",
                         LGRAY if is_today else MGRAY)
@@ -1251,21 +1424,21 @@ def render_calendar(events, today, output_path, days_to_show=DAYS_TO_SHOW,
 
     # ── Mascot + weather details strip ──────────────────────────────
     sy = footer_y - 78
-    temp = cur.get("temperature_2m") if cur else None
-    icon_type = _weather_icon_type(cur.get("weather_code", 3)) if cur else None
+    temp = _num(cur, "temperature_2m", None) if cur else None
+    icon_type = _weather_icon_type(_num(cur, "weather_code", 3)) if cur else None
     _draw_mascot(f, img, R, sy, _mascot_lines(events, today, now, icon_type, temp))
     img.hline(L, sy, R - L, MGRAY, 2)
     if cur:
-        parts = ["Hőérzet " + _deg(cur.get("apparent_temperature", 0)),
-                 "Pára {}%".format(cur.get("relative_humidity_2m", 0)),
+        parts = ["Hőérzet " + _deg(_num(cur, "apparent_temperature")),
+                 "Pára {}%".format(_num(cur, "relative_humidity_2m")),
                  "Szél {:.0f} km/h {}".format(
-                     cur.get("wind_speed_10m", 0),
-                     HU_COMPASS[int((cur.get("wind_direction_10m", 0) + 22.5) / 45) % 8])]
+                     _num(cur, "wind_speed_10m"),
+                     HU_COMPASS[int((_num(cur, "wind_direction_10m") + 22.5) / 45) % 8])]
         sunrise, sunset = first("sunrise"), first("sunset")
-        if sunrise and sunset:
+        if isinstance(sunrise, str) and isinstance(sunset, str):
             parts.append("Nap {} – {}".format(sunrise.split("T")[-1][:5], sunset.split("T")[-1][:5]))
         precip = first("precipitation_sum")
-        if precip:
+        if isinstance(precip, (int, float)) and precip:
             parts.append("Csapadék {:.1f} mm".format(precip))
         text = "   ·   ".join(parts)
     else:
@@ -1275,10 +1448,16 @@ def render_calendar(events, today, output_path, days_to_show=DAYS_TO_SHOW,
     # ── Footer ──────────────────────────────────────────────────────
     img.hline(L, footer_y - 10, R - L, LGRAY, 1)
     left = "Frissítve: {} {}".format(_hu_date(now.date(), short=True), now.strftime("%H:%M"))
+    battery = _battery() if battery is None else battery
+    low = battery is not None and 0 <= battery < 15
+    if battery is not None and battery >= 0:
+        left += "  ·  Akku {}%".format(battery) + (" – tölteni kell" if low else "")
     if status:
         left += "  ·  " + status
-    f.put(f.small, img, L, footer_y, left, BLACK if status else AGRAY)
-    f.put_right(f.small, img, R, footer_y, w_city.replace("Budaors", "Budaörs"), AGRAY)
+    city = _truncate(f, f.small, _sanitize(w_city.replace("Budaors", "Budaörs"), f), 420)
+    cw = f.put_right(f.small, img, R, footer_y, city, AGRAY)
+    left = _truncate(f, f.small, _sanitize(left, f), R - L - cw - 30)
+    f.put(f.small, img, L, footer_y, left, BLACK if status or low else AGRAY)
 
     img.save_png(output_path)
     print("Saved: " + output_path)
@@ -1289,7 +1468,8 @@ def render_calendar(events, today, output_path, days_to_show=DAYS_TO_SHOW,
 # ═══════════════════════════════════════════════════════════════════════
 
 def load_config(path):
-    cp = configparser.ConfigParser()
+    # No interpolation: an ICS URL contains "%" (e.g. %40).
+    cp = configparser.ConfigParser(interpolation=None)
     cp.read_dict({"calendar": {
         "ics_url": "",
         "caldav_url": "",
@@ -1365,29 +1545,44 @@ def main():
     today = datetime.date.today()
     end = today + datetime.timedelta(days=days - 1)
 
+    def host(url):
+        # Never the whole address: a private ICS URL is a password.
+        return urllib.parse.urlsplit(url).hostname or "?"
+
     def fetch_all():
-        texts = []
+        texts, failed = [], 0
         if caldav_url:
-            print("Fetching CalDAV: " + caldav_url)
-            texts.append(fetch_caldav(caldav_url, caldav_user, caldav_password, today, end))
+            print("Fetching CalDAV: " + host(caldav_url))
+            text, failed = fetch_caldav(caldav_url, caldav_user, caldav_password, today, end)
+            texts.append(text)
         if ics_url:
-            print("Fetching: " + ics_url)
+            print("Fetching ICS: " + host(ics_url))
             texts.append(fetch_ics(ics_url))
-        return "\n".join(texts)
+        return "\n".join(texts), failed
 
     # Wi-Fi often needs a moment after boot or wake-up: retry a few times.
-    ics, status = None, ""
+    ics, status, events = None, "", None
     for attempt in range(FETCH_ATTEMPTS):
         try:
-            ics = fetch_all()
+            ics, failed = fetch_all()
             break
         except Exception as e:
-            print("Fetch error: " + str(e), file=sys.stderr)
+            print("Fetch error: " + _why(e), file=sys.stderr)
             if attempt + 1 < FETCH_ATTEMPTS:
                 time.sleep(FETCH_RETRY_DELAY)
 
     if ics is not None:
-        _write_private(CACHE_FILE, ics)
+        try:
+            events = parse_ics(ics, today, end)
+        except Exception as e:
+            print("Parse error: " + type(e).__name__, file=sys.stderr)
+            ics = None
+    if ics is not None:
+        if failed:
+            # Shown, but not saved: the cache keeps the last complete set.
+            status = "{} naptár nem érhető el".format(failed)
+        else:
+            _write_private(CACHE_FILE, ics)
     elif os.path.exists(CACHE_FILE):
         # Offline: keep showing the last known events (and today's date and
         # weather), with a note on the screen how old the events are.
@@ -1401,9 +1596,9 @@ def main():
         print("No calendar data and no cache; keeping the old screen.", file=sys.stderr)
         sys.exit(1)
 
-    print("Parsing events {} to {}...".format(today, end))
-    events = parse_ics(ics, today, end)
-    print("Found {} events".format(len(events)))
+    if events is None:
+        events = parse_ics(ics, today, end)
+    print("Found {} events from {} to {}".format(len(events), today, end))
 
     print("Rendering...")
     render_calendar(events, today, output, days, w_lat, w_lon, w_city, status)

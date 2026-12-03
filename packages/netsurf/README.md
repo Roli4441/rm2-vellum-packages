@@ -33,6 +33,7 @@ compatibility with the latest reMarkable OS.
 | Binary | `.../netsurf/nsfb` |
 | Resources | `.../netsurf/resources/` |
 | Config | `/home/root/.netsurf/Choices` |
+| Config defaults | `.../netsurf/Choices.default` (copied to the config on a fresh install only, so an upgrade keeps your settings) |
 | AppLoad manifest | `.../netsurf/external.manifest.json` |
 
 ### Dependencies

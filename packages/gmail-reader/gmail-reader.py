@@ -44,10 +44,30 @@ def decode_header(raw):
     result = []
     for data, charset in parts:
         if isinstance(data, bytes):
-            result.append(data.decode(charset or "utf-8", errors="replace"))
+            result.append(decode_bytes(data, charset))
         else:
             result.append(data)
     return " ".join(result)
+
+
+def decode_bytes(data, charset):
+    """Bytes to text; an unknown or missing charset falls back to UTF-8."""
+    if data is None:
+        return ""
+    try:
+        return data.decode(charset or "utf-8", errors="replace")
+    except LookupError:
+        return data.decode("utf-8", errors="replace")
+
+
+def html_to_text(raw_html):
+    """Strip HTML tags for plain text display."""
+    text = re.sub(r'<style[^>]*>.*?</style>', '', raw_html, flags=re.DOTALL | re.IGNORECASE)
+    text = re.sub(r'<script[^>]*>.*?</script>', '', text, flags=re.DOTALL | re.IGNORECASE)
+    text = re.sub(r'<br\s*/?>', '\n', text, flags=re.IGNORECASE)
+    text = re.sub(r'</?p[^>]*>', '\n', text, flags=re.IGNORECASE)
+    text = re.sub(r'<[^>]+>', '', text)
+    return html.unescape(text).strip()
 
 
 def parse_date(raw):
@@ -56,7 +76,8 @@ def parse_date(raw):
         return datetime.now()
     try:
         tt = email.utils.parsedate_to_datetime(raw)
-        return tt
+        # The tablet's own time, not the sender's zone.
+        return tt.astimezone() if tt.tzinfo else tt
     except Exception:
         return datetime.now()
 
@@ -79,7 +100,9 @@ def format_date_full(dt):
 
 def get_sender_name(raw):
     """Extract just the display name from a From header."""
-    name, addr = email.utils.parseaddr(decode_header(raw))
+    # Split first, decode after: a decoded name may contain a comma.
+    name, addr = email.utils.parseaddr(str(raw or ""))
+    name = decode_header(name)
     if name:
         return name
     return addr
@@ -87,7 +110,8 @@ def get_sender_name(raw):
 
 def get_sender_full(raw):
     """Full sender: name <email>."""
-    name, addr = email.utils.parseaddr(decode_header(raw))
+    name, addr = email.utils.parseaddr(str(raw or ""))
+    name = decode_header(name)
     if name:
         return f"{name} <{addr}>"
     return addr
@@ -110,27 +134,15 @@ def extract_text(msg):
                 html_part = part
 
         if text_part:
-            payload = text_part.get_payload(decode=True)
-            charset = text_part.get_content_charset() or "utf-8"
-            return payload.decode(charset, errors="replace")
+            return decode_bytes(text_part.get_payload(decode=True), text_part.get_content_charset())
         elif html_part:
-            payload = html_part.get_payload(decode=True)
-            charset = html_part.get_content_charset() or "utf-8"
-            raw_html = payload.decode(charset, errors="replace")
-            # Strip HTML tags for plain text display
-            text = re.sub(r'<style[^>]*>.*?</style>', '', raw_html, flags=re.DOTALL)
-            text = re.sub(r'<script[^>]*>.*?</script>', '', text, flags=re.DOTALL)
-            text = re.sub(r'<br\s*/?>', '\n', text, flags=re.IGNORECASE)
-            text = re.sub(r'</?p[^>]*>', '\n', text, flags=re.IGNORECASE)
-            text = re.sub(r'<[^>]+>', '', text)
-            text = html.unescape(text)
-            return text.strip()
+            return html_to_text(decode_bytes(html_part.get_payload(decode=True), html_part.get_content_charset()))
         return "(No text content)"
     else:
         payload = msg.get_payload(decode=True)
         if payload:
-            charset = msg.get_content_charset() or "utf-8"
-            return payload.decode(charset, errors="replace")
+            text = decode_bytes(payload, msg.get_content_charset())
+            return html_to_text(text) if msg.get_content_type() == "text/html" else text
         return "(No content)"
 
 
@@ -148,7 +160,10 @@ def snippet(text, maxlen=80):
 def fetch_emails(email_addr, app_password):
     """Connect to Gmail IMAP and fetch the last N emails."""
     print(f"Connecting to Gmail IMAP...")
-    imap = imaplib.IMAP4_SSL("imap.gmail.com", 993)
+    try:
+        imap = imaplib.IMAP4_SSL("imap.gmail.com", 993, timeout=60)
+    except TypeError:  # Python before 3.9 has no timeout argument
+        imap = imaplib.IMAP4_SSL("imap.gmail.com", 993)
     imap.login(email_addr, app_password)
     imap.select("INBOX", readonly=True)
 
@@ -171,22 +186,31 @@ def fetch_emails(email_addr, app_password):
     total = len(last_ids)
     for i, mid in enumerate(last_ids):
         print(f"  Fetching {i+1}/{total}...", end="\r")
-        status, msg_data = imap.fetch(mid, "(RFC822 FLAGS)")
-        if status != "OK":
+        # One odd mail (broken header, strange encoding) must not stop the rest.
+        try:
+            status, msg_data = imap.fetch(mid, "(RFC822 FLAGS)")
+            if status != "OK":
+                continue
+            raw = msg_data[0][1]
+            msg = email.message_from_bytes(raw)
+
+            # FLAGS can come before or after the message text in the answer.
+            flags_raw = b" ".join(
+                p if isinstance(p, bytes) else p[0] for p in msg_data if p
+            ).decode("utf-8", errors="replace")
+            is_read = "\\Seen" in flags_raw
+
+            sender_name = get_sender_name(msg["From"])
+            sender_full = get_sender_full(msg["From"])
+            subject = decode_header(msg["Subject"]) or "(No subject)"
+            date = parse_date(msg["Date"])
+            to_addr = decode_header(msg.get("To", ""))
+            body = extract_text(msg)
+        except (imaplib.IMAP4.abort, OSError):
+            raise
+        except Exception as e:
+            print(f"  Skipped one message ({type(e).__name__})")
             continue
-        raw = msg_data[0][1]
-        msg = email.message_from_bytes(raw)
-
-        # Check FLAGS for \Seen
-        flags_raw = msg_data[0][0].decode("utf-8", errors="replace")
-        is_read = "\\Seen" in flags_raw
-
-        sender_name = get_sender_name(msg["From"])
-        sender_full = get_sender_full(msg["From"])
-        subject = decode_header(msg["Subject"]) or "(No subject)"
-        date = parse_date(msg["Date"])
-        to_addr = decode_header(msg.get("To", ""))
-        body = extract_text(msg)
 
         emails.append({
             "id": mid.decode(),
@@ -299,7 +323,8 @@ def main():
         print(f"  EOF")
         sys.exit(1)
 
-    cfg = configparser.ConfigParser()
+    # No interpolation: an app password may contain "%".
+    cfg = configparser.ConfigParser(interpolation=None)
     cfg.read(CONFIG_PATH)
 
     try:
@@ -322,6 +347,12 @@ def main():
     with open(INBOX_HTML, "w", encoding="utf-8") as f:
         f.write(generate_inbox_html(emails))
     print(f"Inbox: {INBOX_HTML}")
+
+    # Pages are named by the message's place in the inbox, which shifts with
+    # every new mail: drop the old ones so the folder doesn't grow forever.
+    for name in os.listdir(MSG_DIR):
+        if name.endswith(".html"):
+            os.remove(os.path.join(MSG_DIR, name))
 
     # Generate individual message pages
     for em in emails:

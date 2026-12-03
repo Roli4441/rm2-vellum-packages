@@ -4,7 +4,7 @@
 maintainer="Roli4441 <roli4441@users.noreply.github.com>"
 pkgname=puzzles
 pkgver=0.2.4
-pkgrel=1
+pkgrel=2
 upstream_author="rmkit-dev"
 category="games"
 pkgdesc="Simon Tatham's Portable Puzzle Collection - 16 logic games with pen input."
@@ -63,7 +63,7 @@ package() {
 
 postinstall() {
 	echo ""
-	echo "Puzzles installed! 16 logic games including mines, sudoku, tetris, and more."
+	echo "Puzzles installed! 16 logic games including mines, sudoku, and more."
 	echo "Please refresh AppLoad to see it in the launcher."
 }
 

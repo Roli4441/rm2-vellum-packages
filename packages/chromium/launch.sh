@@ -46,8 +46,16 @@ cleanup() {
 	[ -n "$pids" ] && kill -9 $pids 2>/dev/null
 	rm -f "$CHROOT/tmp/.X$DISPLAY_NUM-lock" "$CHROOT/tmp/.X11-unix/X$DISPLAY_NUM"
 }
+
+# Kilépéskor a chrootba felcsatolt /dev, /proc, /sys lekerül, hogy egy későbbi
+# "rm -rf chromium-root" ne a tablet élő eszközfájljait törölje.
+unmount_chroot() {
+	for m in dev/shm dev/pts dev sys proc; do
+		mountpoint -q "$CHROOT/$m" && umount "$CHROOT/$m" 2>/dev/null
+	done
+}
 trap 'cleanup; exit' INT TERM
-trap cleanup EXIT
+trap 'cleanup; unmount_chroot' EXIT
 cleanup
 
 # A böngésző és az Xvnc a chroot "browser" felhasználójaként fut, a Chromium
