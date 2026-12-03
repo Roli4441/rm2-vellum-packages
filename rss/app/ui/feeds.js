@@ -98,7 +98,8 @@ function parseFeed(xml, source) {
             source: source,
             title: title,
             link: link,
-            date: parseDate(tag(x, "pubDate")),
+            // A date in another format, or none: still an article of now, not one to throw away as old.
+            date: parseDate(tag(x, "pubDate")) || Date.parse(tag(x, "pubDate")) || Date.now(),
             // One category is a section (Telex: Külföld); several are tags (444), not shown.
             category: x.split("<category").length === 2 ? text(tag(x, "category")) : "",
             author: text(tag(x, "author") || tag(x, "dc:creator")),

@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	qrcode "github.com/skip2/go-qrcode"
@@ -32,6 +33,7 @@ type server struct {
 	img    *images
 	login  loginState
 	wake   chan struct{}
+	seen   atomic.Int64 // when the tablet last asked for anything, unix nanoseconds
 
 	mu     sync.Mutex
 	token  string
@@ -119,10 +121,18 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if len(parts) > 1 {
 		route += "/*"
 	}
-	// A request from the tablet means it's awake: a waiting gateway can try now.
-	select {
-	case s.wake <- struct{}{}:
-	default:
+	// The first request after a quiet minute means the tablet just woke up: a waiting
+	// gateway can try now. Steady polling doesn't count, or it would undo the backoff.
+	now := time.Now().UnixNano()
+	if now-s.seen.Swap(now) > int64(time.Minute) {
+		select {
+		case s.wake <- struct{}{}:
+		default:
+		}
+	}
+	if len(parts) > 1 && (parts[0] == "guild" || parts[0] == "channel") && !isID(parts[1]) {
+		http.NotFound(w, r)
+		return
 	}
 	switch route {
 	case "GET status":
@@ -145,11 +155,17 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "POST logout":
 		s.handleLogout(w, r)
 	case "GET home":
+		if _, ok := s.requireToken(w); !ok {
+			return
+		}
 		s.st.mu.Lock()
 		v := s.st.homeView()
 		s.st.mu.Unlock()
 		writeJSON(w, 200, v)
 	case "GET guild/*":
+		if _, ok := s.requireToken(w); !ok {
+			return
+		}
 		s.st.mu.Lock()
 		v, ok := s.st.guildView(parts[1])
 		s.st.mu.Unlock()
@@ -262,6 +278,19 @@ func (s *server) requireToken(w http.ResponseWriter) (string, bool) {
 	return tok, true
 }
 
+// isID: Discord ids are numbers; anything else must not reach an API path.
+func isID(s string) bool {
+	if s == "" || len(s) > 24 {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // handleChannel returns the last messages of a channel, oldest first. The first open (or
 // ?reload=1) loads 50 from the REST API; after that the gateway keeps them current.
 // ?before=<id> loads older ones.
@@ -272,6 +301,10 @@ func (s *server) handleChannel(w http.ResponseWriter, r *http.Request, id string
 	}
 	q := r.URL.Query()
 	before := q.Get("before")
+	if before != "" && !isID(before) {
+		fail(w, 400, "hibás kérés")
+		return
+	}
 	s.st.mu.Lock()
 	c := s.st.channels[id]
 	cm := s.st.messages[id]
@@ -304,10 +337,8 @@ func (s *server) handleChannel(w http.ResponseWriter, r *http.Request, id string
 			cm = &chanMessages{msgs: msgs, hasMore: len(msgs) == 50}
 		} else {
 			cm.msgs = append(msgs, cm.msgs...)
-			cm.hasMore = len(msgs) == 50
-			if len(cm.msgs) > 400 {
-				cm.msgs = cm.msgs[:400]
-			}
+			// Past 400 the older ones are no longer offered; the newest always stay.
+			cm.hasMore = len(msgs) == 50 && len(cm.msgs) < 400
 		}
 		cm.loaded = time.Now()
 		s.st.messages[id] = cm
@@ -548,7 +579,7 @@ func (s *server) handleAck(w http.ResponseWriter, r *http.Request, id string) {
 	}
 	s.st.mu.Lock()
 	s.st.read[id] = readEntry{ID: id, LastMessageID: last}
-	s.st.bump(id)
+	s.st.bump("")
 	s.st.mu.Unlock()
 	writeJSON(w, 200, map[string]any{"ok": true})
 }

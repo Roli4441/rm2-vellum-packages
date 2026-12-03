@@ -10,6 +10,7 @@ import (
 	_ "image/gif"
 	"image/jpeg"
 	_ "image/png"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,11 +90,29 @@ func fitted(w, h int) (int, int) {
 	return w * maxImageSide / h, maxImageSide
 }
 
+const maxImagePixels = 40_000_000
+
+// discordHost: pictures are only fetched from Discord's own servers over https, so a
+// message can't make the server (and the tablet's network behind it) open any address.
+func discordHost(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	for _, d := range []string{"discordapp.net", "discordapp.com", "discord.com"} {
+		if h == d || strings.HasSuffix(h, "."+d) {
+			return true
+		}
+	}
+	return false
+}
+
 // sourceURL asks Discord's media server for a smaller copy when the size is known.
 func sourceURL(src imgSrc) string {
 	u := src.URL
 	w, h := fitted(src.W, src.H)
-	if w == 0 || !strings.Contains(u, "media.discordapp.net") {
+	if w == 0 || !strings.Contains(u, ".discordapp.net/") {
 		return u
 	}
 	sep := "?"
@@ -122,6 +141,9 @@ func (im *images) get(ctx context.Context, key string) ([]byte, error) {
 	if data, err := os.ReadFile(p); err == nil {
 		return data, nil
 	}
+	if !discordHost(src.URL) {
+		return nil, errors.New("nem a Discord képe")
+	}
 	raw, err := im.net.fetch(ctx, sourceURL(src), maxImageBytes)
 	if err != nil {
 		return nil, err
@@ -137,6 +159,14 @@ func (im *images) get(ctx context.Context, key string) ([]byte, error) {
 // shrinkGrey decodes any picture, puts it on white (stickers are transparent), scales it to
 // at most maxImageSide and returns a grey JPEG.
 func shrinkGrey(raw []byte) ([]byte, error) {
+	// The header is read first: a small file can claim a size that needs gigabytes to decode.
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil {
+		return nil, errors.New("ismeretlen képformátum")
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width*cfg.Height > maxImagePixels {
+		return nil, errors.New("túl nagy kép")
+	}
 	src, _, err := image.Decode(bytes.NewReader(raw))
 	if err != nil {
 		return nil, errors.New("ismeretlen képformátum")

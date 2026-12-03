@@ -3,7 +3,8 @@
 Teljes értékű böngésző modern JavaScripttel a reMarkable 2-n.
 
 A Debian 13 (trixie) armhf Chromium 150 egy saját chrootban fut
-(`/home/root/.local/share/chromium-root`), így a Debian biztonsági frissítéseit is megkapja.
+(`/home/root/.local/share/chromium-root`), így a Debian biztonsági frissítéseit is megkapja
+(a telepítő felveszi a `trixie-security` tárolót, a frissítést kézzel kell futtatni, lásd Korlátok).
 Egy Xvnc szerver rajzolja 1404×1872-es képre, ezt a `vnsee` jeleníti meg AppLoadon
 keresztül (qtfb). Az app bezárásakor a Chromium és az Xvnc is leáll, így a memória
 felszabadul.
@@ -58,6 +59,20 @@ A `extensions-policy.json` szabályzat a chrootban
 **Bitwarden** jelszókezelőt a Chrome Webáruházból (eltávolítható). A korábban
 fent lévő Floccust `removed` módban leszedi.
 A Google-fiókos Chrome-szinkron a Debian Chromiumában nem működik.
+
+## Eltávolítás
+
+A csomag eltávolítása a chrootot meghagyja. Mielőtt kézzel törölnéd, győződj meg róla, hogy
+a böngésző nem fut, és semmi nincs felcsatolva a chrootba, különben az `rm -rf` a tablet
+élő `/dev` fájljait is törli (újraindításig):
+
+```sh
+for m in dev/shm dev/pts dev sys proc; do umount /home/root/.local/share/chromium-root/$m 2>/dev/null; done
+mount | grep chromium-root    # nem írhat ki semmit
+rm -rf /home/root/.local/share/chromium-root
+```
+
+Az app kilépéskor és a telepítő a végén maga is lecsatolja ezeket.
 
 ## Korlátok
 

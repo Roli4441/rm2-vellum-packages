@@ -7,7 +7,7 @@ AppLoad app (xovi), ami egy vagy több település időjárását mutatja az ido
 - napi előrejelzés kb. 3 hétre, minimum és maximum hőmérséklettel és figyelmeztetéssel (köd, ónos eső stb.)
 - az első napoknál az Időkép szöveges, országos előrejelzése
 
-Szerver nem kell hozzá. A tablet maga tölti le a két nyilvános oldalt (`/idojaras/<település>` és `/elorejelzes/<település>`), és az `app/ui/idokep.js` szedi ki belőlük az adatokat. Az ikonokat is az Időkép oldaláról tölti be. Nyitáskor, a Frissítés gombra és nyitva hagyva félóránként frissít.
+Szerver nem kell hozzá. A tablet maga tölti le a két nyilvános oldalt (`/idojaras/<település>` és `/elorejelzes/<település>`), és az `app/ui/idokep.js` szedi ki belőlük az adatokat. Az ikonokat is az Időkép oldaláról tölti be. Nyitáskor, a Frissítés gombra és nyitva hagyva félóránként frissít (alvás után is, amint a tablet felébred). Frissítéskor nem ugrik vissza az oldal tetejére.
 
 ## Telepítés
 
@@ -19,7 +19,7 @@ Szükséges hozzá: xovi + qt-resource-rebuilder + AppLoad (https://github.com/a
 
 ## Ha valami nem jó
 
-A tablet alján lévő sor mutatja a hibát.
+A fejléc alatti állapotsor mutatja a hibát.
 
 | Üzenet | Ok |
 |---|---|

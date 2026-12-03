@@ -73,19 +73,31 @@ func (g *gateway) run(ctx context.Context, token string) {
 		g.s.st.connected = false
 		g.s.st.bump("")
 		g.s.st.mu.Unlock()
-		if time.Since(started) > 5*time.Minute {
+		if fatal == nil && time.Since(started) > 5*time.Minute {
 			backoff = 5 * time.Second
 		}
 		wait := backoff + time.Duration(rand.Int63n(int64(backoff/2)+1))
+		// Only a tablet that comes back during the wait cuts it short, and never the
+		// pause after a fatal close.
+		wake := g.s.wake
+		select {
+		case <-wake:
+		default:
+		}
+		if fatal != nil {
+			wake = nil
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(wait):
-		case <-g.s.wake:
+		case <-wake:
 		}
-		backoff *= 2
-		if backoff > 5*time.Minute {
-			backoff = 5 * time.Minute
+		if fatal == nil {
+			backoff *= 2
+			if backoff > 5*time.Minute {
+				backoff = 5 * time.Minute
+			}
 		}
 	}
 }
@@ -371,7 +383,7 @@ func (g *gateway) dispatch(t string, d json.RawMessage) {
 		}
 		st.mu.Lock()
 		st.read[a.ChannelID] = readEntry{ID: a.ChannelID, LastMessageID: a.MessageID, MentionCount: a.MentionCount}
-		st.bump(a.ChannelID)
+		st.bump("") // the lists change, the open channel's own view doesn't
 		st.mu.Unlock()
 	case "CHANNEL_CREATE", "CHANNEL_UPDATE":
 		var c channel

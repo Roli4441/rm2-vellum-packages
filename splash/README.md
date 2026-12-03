@@ -9,7 +9,7 @@ Krétatáblás tervrajz-stílusú képernyők (1404×1872), a `/usr/share/remark
 | `batteryempty.png` | kézi konzol robbantott nézetben (lemerült akku) |
 
 A rajzokat ChatGPT-vel generáltuk, a keretet, feliratokat és jelmagyarázatot egy szkript tette rá.
-Az újraindítás és a túlmelegedés kép gyári marad (ami nincs a mappában, azt a telepítő a gyári mentésből állítja vissza).
+Az újraindítás és a túlmelegedés kép gyári marad: amihez nincs kép a mappában, ahhoz a telepítő nem nyúl. Ha egy korábban feltett képet kiveszel a mappából, a következő futás a gyári mentésből teszi vissza.
 
 Az alvóképernyőt (`suspended.png`) a `calendar` csomag állítja elő, ezt a szkript nem írja felül.
 

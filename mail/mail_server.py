@@ -27,7 +27,6 @@ import email
 import email.policy
 import email.utils
 import hmac
-import html
 import imaplib
 import json
 import os
@@ -56,7 +55,8 @@ def parse_accounts(raw):
     for item in filter(None, (s.strip() for s in raw.split(","))):
         user, sep, password = item.partition(":")
         if not sep or not user or not password:
-            raise SystemExit(f"MAIL_ACCOUNTS entry must be user:password, got {user!r}")
+            # The entry itself is never printed: without the colon it holds the password.
+            raise SystemExit("MAIL_ACCOUNTS entry must be user:password")
         accounts.append((user.strip(), password.strip()))
     return accounts
 
@@ -65,6 +65,8 @@ ACCOUNTS = parse_accounts(os.environ.get("MAIL_ACCOUNTS", ""))
 
 _cache = {"at": 0.0, "data": None}
 _cache_lock = threading.Lock()
+# account index -> its last good list, served (with the error) while IMAP fails
+_last_good = {}
 
 # name -> {"accountName", "received", "messages": [full message dicts]}
 _pushed = {}
@@ -147,9 +149,10 @@ def imap_inbox():
         messages, errors = [], []
         for i, (user, password) in enumerate(ACCOUNTS):
             try:
-                messages += list_account(i, user, password)
+                _last_good[i] = list_account(i, user, password)
             except Exception as exc:  # one broken account must not hide the others
                 errors.append(f"{user}: {describe(exc)}")
+            messages += _last_good.get(i, [])
         data = (messages, errors)
         if not errors:
             _cache.update(at=time.time(), data=data)
@@ -183,7 +186,8 @@ class _TextExtractor(HTMLParser):
 def html_to_text(markup):
     parser = _TextExtractor()
     parser.feed(markup)
-    text = html.unescape("".join(parser.parts))
+    parser.close()
+    text = "".join(parser.parts)  # HTMLParser has already turned &amp; and friends into text
     text = re.sub(r"[ \t\xa0]+", " ", text)
     return re.sub(r"\n\s*\n\s*\n+", "\n\n", text).strip()
 
@@ -199,11 +203,13 @@ def part_text(part):
 def body_text(msg):
     try:
         plain = msg.get_body(preferencelist=("plain",))
-        rich = None if plain is not None else msg.get_body(preferencelist=("html",))
+        rich = msg.get_body(preferencelist=("html",))
     except Exception:
         plain = rich = None
     if plain is not None:
-        return part_text(plain).strip()
+        text = part_text(plain).strip()
+        if text or rich is None:  # an empty plain part next to HTML: the HTML is the mail
+            return text
     if rich is not None:
         return html_to_text(part_text(rich))
     return ""
@@ -233,6 +239,7 @@ def imap_message(index, uid):
         "to": header(msg, "To"),
         "subject": header(msg, "Subject") or "(nincs tárgy)",
         "date": header(msg, "Date"),
+        "ts": header_date(msg),  # the tablet shows this in its own time zone
         "body": body_text(msg)[:MAX_BODY_CHARS],
         "attachments": attachments,
     }
@@ -264,10 +271,11 @@ def clean_push(name, payload):
             "fromFull": sender,
             "to": _text(m.get("to"), 2000),
             "subject": _text(m.get("subject"), 1000) or "(nincs tárgy)",
-            "date": int(date) if isinstance(date, (int, float)) else 0,
+            "date": int(date) if isinstance(date, (int, float)) and abs(date) < 1e11 else 0,
             "unread": bool(m.get("unread")),
             "body": _text(m.get("body"), MAX_BODY_CHARS),
-            "attachments": [a[:300] for a in m.get("attachments", []) if isinstance(a, str)][:50],
+            "attachments": [a[:300] for a in (m.get("attachments") if isinstance(m.get("attachments"), list) else [])
+                            if isinstance(a, str)][:50],
         })
     return {"accountName": account_name, "received": int(time.time()), "messages": messages}
 
@@ -290,16 +298,16 @@ def load_pushed():
 
 
 def pushed_inbox():
-    messages, errors = [], []
+    """Messages, and the pushed accounts that stopped arriving: [{accountName, received}]."""
+    messages, stale = [], []
     with _pushed_lock:
         snapshots = list(_pushed.values())
     for snap in snapshots:
         messages += [{k: m[k] for k in ("account", "accountName", "uid", "from", "subject", "date", "unread")}
                      for m in snap["messages"]]
         if time.time() - snap["received"] > STALE_S:
-            when = time.strftime("%m.%d. %H:%M", time.localtime(snap["received"]))
-            errors.append(f"{snap['accountName']}: utolsó frissítés {when}")
-    return messages, errors
+            stale.append({"accountName": snap["accountName"], "received": snap["received"]})
+    return messages, stale
 
 
 def pushed_message(name, uid):
@@ -310,17 +318,18 @@ def pushed_message(name, uid):
     m = next((m for m in snap["messages"] if m["uid"] == uid), None)
     if m is None:
         return None
+    # "date" is text for an older app; the current one formats "ts" in the tablet's zone.
     date = time.strftime("%Y.%m.%d. %H:%M", time.localtime(m["date"])) if m["date"] else ""
-    return {**m, "from": m["fromFull"], "date": date}
+    return {**m, "from": m["fromFull"], "date": date, "ts": m["date"]}
 
 
 # ----------------------------------------------------------------------- HTTP
 
 def inbox():
     imap_messages, imap_errors = imap_inbox()
-    push_messages, push_errors = pushed_inbox()
+    push_messages, stale = pushed_inbox()
     messages = sorted(imap_messages + push_messages, key=lambda m: m["date"], reverse=True)
-    return {"messages": messages, "errors": imap_errors + push_errors, "fetched": int(time.time())}
+    return {"messages": messages, "errors": imap_errors, "stale": stale, "fetched": int(time.time())}
 
 
 def matches(given, expected):
@@ -329,7 +338,8 @@ def matches(given, expected):
 
 class Handler(BaseHTTPRequestHandler):
     def parts(self):
-        return self.path.split("?")[0].strip("/").split("/")
+        # No path yet when the request line itself was malformed.
+        return getattr(self, "path", "").split("?")[0].strip("/").split("/")
 
     def do_GET(self):
         parts = self.parts()
@@ -368,7 +378,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(413, {"error": "body missing or too large"})
         try:
             snapshot = clean_push(parts[2], json.loads(self.rfile.read(length)))
-        except (ValueError, UnicodeDecodeError) as exc:
+        except (ValueError, TypeError, OverflowError) as exc:
             return self.send_json(400, {"error": str(exc)})
         store_push(parts[2], snapshot)
         return self.send_json(200, {"stored": len(snapshot["messages"])})

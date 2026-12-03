@@ -97,17 +97,33 @@ do_install() {
     cd "$TMPDIR"
 
     echo "nsfb.tar.gz letöltése..."
-    if ! curl -sL -o nsfb.tar.gz \
+    # -f: egy hibaoldal (404) ne mentődjön el a fájl helyett.
+    if ! curl -fsSL -o nsfb.tar.gz \
         "https://github.com/alex0809/netsurf-reMarkable/releases/download/v0.4/nsfb.tar.gz"; then
         fail "Nem sikerült letölteni nsfb.tar.gz"
         exit 1
     fi
     ok "nsfb.tar.gz letöltve ($(du -h nsfb.tar.gz | cut -f1))"
 
+    # Ugyanaz az ellenőrző összeg, mint a packages/netsurf/VELBUILD-ben: a bináris rootként fut.
+    if command -v sha512sum >/dev/null 2>&1; then
+        if ! echo "1c469400d2c1c7f4d048c451d309bf06776b5fbb9db91761e1998f8d2b2979a4341f51ee8578672f010ab53fc980853b3fd8d17c13bec9e9cf6a477fb19238d2  nsfb.tar.gz" | sha512sum -c - >/dev/null 2>&1; then
+            fail "nsfb.tar.gz ellenőrző összege nem egyezik, nem telepítem"
+            exit 1
+        fi
+        ok "nsfb.tar.gz ellenőrző összege rendben"
+    else
+        warn "Nincs sha512sum, a letöltést nem tudtam ellenőrizni"
+    fi
+
     echo "LICENSE letöltése..."
-    curl -sL -o LICENSE \
-        "https://github.com/alex0809/netsurf-reMarkable/releases/download/v0.4/LICENSE"
-    ok "LICENSE letöltve"
+    if curl -fsSL -o LICENSE \
+        "https://github.com/alex0809/netsurf-reMarkable/releases/download/v0.4/LICENSE"; then
+        ok "LICENSE letöltve"
+    else
+        rm -f LICENSE
+        warn "A LICENSE fájlt nem sikerült letölteni"
+    fi
 
     echo ""
     echo "=== Kicsomagolás ==="
@@ -132,6 +148,11 @@ do_install() {
     cp resources/netsurf.png "$APPDIR/icon.png"
     ok "Ikon telepítve"
 
+    # Licenc a bináris mellé
+    if [ -f LICENSE ]; then
+        cp LICENSE "$APPDIR/LICENSE"
+    fi
+
     # libevdev.so.2
     if [ ! -f "$APPDIR/libevdev.so.2" ]; then
         # Először a rendszeren keressük
@@ -146,12 +167,14 @@ do_install() {
     if [ ! -f "$APPDIR/libevdev.so.2" ]; then
         # Ha nincs a rendszeren, letöltjük a repoból
         echo "libevdev.so.2 nincs a rendszeren, letöltés a repoból..."
-        if curl -sL -o "$APPDIR/libevdev.so.2" \
+        # A repó privát, ilyenkor ez 404: -f nélkül a hibaoldal maradna meg libevdev.so.2 néven.
+        if curl -fsSL -o "$APPDIR/libevdev.so.2" \
             "https://raw.githubusercontent.com/Roli4441/rm2-vellum-packages/main/packages/netsurf/libevdev.so.2"; then
             ok "libevdev.so.2 letöltve a repoból"
         else
+            rm -f "$APPDIR/libevdev.so.2"
             fail "libevdev.so.2 letöltése sikertelen!"
-            fail "NetSurf nem fog elindulni nélküle."
+            fail "NetSurf nem fog elindulni nélküle. Másold fel kézzel: packages/netsurf/libevdev.so.2 -> $APPDIR/"
         fi
     fi
 
@@ -207,7 +230,7 @@ fb_xochitl_restart_command:systemctl restart xochitl
 
 scale:150
 font_size:180
-enable_javascript:0
+enable_javascript:1
 
 fb_face_sans_serif:${sans_font}
 fb_face_sans_serif_bold:${sans_font}
@@ -228,6 +251,9 @@ CHOICES
     else
         ok "Choices már létezik, nem írom felül"
     fi
+
+    # A Choices letöltési mappája
+    mkdir -p /home/root/Downloads
 
     # Takarítás
     rm -rf "$TMPDIR"
@@ -257,7 +283,8 @@ do_uninstall() {
     fi
 
     echo ""
-    read -p "Töröljem a konfigurációt is ($CONFIGDIR)? [i/n] " -n 1 -r
+    # Terminál nélkül (pl. ssh-ból paranccsal) nincs kit kérdezni: a konfiguráció marad.
+    read -p "Töröljem a konfigurációt is ($CONFIGDIR)? [i/n] " -n 1 -r || REPLY=n
     echo
     if [[ $REPLY =~ ^[Ii]$ ]]; then
         rm -rf "$CONFIGDIR"
@@ -295,7 +322,7 @@ do_status() {
     echo ""
     echo "--- Bináris info ---"
     if [ -f "$APPDIR/nsfb" ]; then
-        file "$APPDIR/nsfb"
+        file "$APPDIR/nsfb" 2>/dev/null || echo "(file parancs nem elérhető)"
         echo ""
         echo "Szükséges könyvtárak:"
         readelf -d "$APPDIR/nsfb" 2>/dev/null | grep NEEDED || echo "(readelf nem elérhető)"

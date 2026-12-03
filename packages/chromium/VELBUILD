@@ -6,7 +6,7 @@
 maintainer="Roli4441 <roli4441@users.noreply.github.com>"
 pkgname=chromium-chroot
 pkgver=0.3.0
-pkgrel=1
+pkgrel=2
 upstream_author="Debian Chromium Team"
 category="apps"
 pkgdesc="Chromium web browser with full JavaScript, running in a Debian chroot and shown through vnsee."
@@ -56,16 +56,32 @@ postinstall() {
 		return 0
 	fi
 
+	# Amit itt csatolunk fel, azt a végén le is vesszük (ami már fent volt, az marad).
+	local mounted=""
 	for m in proc sys dev dev/pts; do
-		mountpoint -q "$chroot/$m" || mount --bind "/$m" "$chroot/$m"
+		mountpoint -q "$chroot/$m" || { mount --bind "/$m" "$chroot/$m" && mounted="$m $mounted"; }
 	done
+	unmount_chroot() {
+		for m in $mounted; do
+			umount "$chroot/$m" 2>/dev/null
+		done
+	}
 	cp /etc/resolv.conf "$chroot/etc/resolv.conf"
-	chroot "$chroot" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+	# A Chromium javításai a trixie-security tárolóból jönnek, a debootstrap csak a main-t veszi fel.
+	grep -rqs trixie-security "$chroot"/etc/apt/sources.list "$chroot"/etc/apt/sources.list.d ||
+		echo "deb https://security.debian.org/debian-security trixie-security main" \
+			> "$chroot"/etc/apt/sources.list.d/trixie-security.list
+	if ! chroot "$chroot" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin \
 		DEBIAN_FRONTEND=noninteractive /bin/sh -c \
 		"apt-get update -qq && apt-get install -y --no-install-recommends \
 		chromium chromium-sandbox fonts-dejavu-core tigervnc-standalone-server \
 		python3-tk xdotool x11-xkb-utils &&
-		(id browser >/dev/null 2>&1 || useradd -m -s /usr/sbin/nologin browser)"
+		(id browser >/dev/null 2>&1 || useradd -m -s /usr/sbin/nologin browser)"; then
+		unmount_chroot
+		echo "ERROR: installing Chromium into the chroot failed (no Wi-Fi, or /home is full?)."
+		echo "Fix it, then reinstall the package."
+		return 1
+	fi
 	# A tablet busyboxában nincs "install", ezért cp és chmod.
 	cp "$appdir"/osk.py "$chroot"/usr/local/bin/rm-osk
 	chmod 755 "$chroot"/usr/local/bin/rm-osk
@@ -78,6 +94,7 @@ postinstall() {
 	chroot "$chroot" setpriv --reuid=browser --regid=browser --init-groups \
 		python3 /tmp/rm-shortcuts.py /home/browser/.config/rm-chromium/Default/Preferences
 	rm -f "$chroot"/tmp/rm-shortcuts.py
+	unmount_chroot
 	echo ""
 	echo "Chromium installed! Refresh AppLoad to see it in the launcher."
 }
@@ -92,7 +109,7 @@ postdeinstall() {
 }
 
 sha512sums="
-c63dc572bb390d795ce431fd5d30788d3e0d0acb72f9497930e5d9d4c3731424fd69b24789aadc23cf13a16407337bd955e473a28f873e57ab526fd06fa7cb29  launch.sh
+bd1a822549e57678e22085a1ec9aac663e05e1eb92f37b00e5cbebe3f83f0fdbfde575ddb2d150689565de23d1974b37251c86628d57027928c2e2d64be45df8  launch.sh
 1c6fa9006ef4cd035392b71f50420315924d523c4b1d83a65aecc46952607933c0bb75511774c88be47e2d0086af0869e7318009f9e59240b77c822a97ff804c  external.manifest.json
 99053f21dce776adedaccd4fe008f54956ed4c4859d0629643ebc730079307cfa4fbd9e2889913c249a8d68b3ab658ae372cbba6a9bb74f3c0a20f97320522f9  osk.py
 83a5bd941bf9e677649ed2281ab2b03ca2a6fff3187d93e57850cfa0a233946b8c81120571ee4e4617ea64a8d46bce7beeb8dafc4dd81ed317c630ce9e9bef29  shortcuts.py

@@ -359,3 +359,31 @@ func TestTokenRejected(t *testing.T) {
 	waitFor(t, "logout", func() bool { return s.currentToken() == "" })
 	_ = context.Background()
 }
+
+func TestGuards(t *testing.T) {
+	for in, want := range map[string]bool{"123": true, "": false, "1&limit=100": false, "12?x": false} {
+		if isID(in) != want {
+			t.Errorf("isID(%q) = %v", in, !want)
+		}
+	}
+	for in, want := range map[string]bool{
+		"https://media.discordapp.net/a.png":         true,
+		"https://cdn.discordapp.com/a.png":           true,
+		"http://media.discordapp.net/a.png":          false,
+		"https://192.168.1.1/a.png":                  false,
+		"https://evildiscordapp.net/a.png":           false,
+		"https://media.discordapp.net.evil.hu/a.png": false,
+	} {
+		if discordHost(in) != want {
+			t.Errorf("discordHost(%q) = %v", in, !want)
+		}
+	}
+	if got := truncate("árvíztűrő", 4); got != "árví…" {
+		t.Errorf("truncate = %q", got)
+	}
+	// A header that claims a huge picture is refused before decoding.
+	huge := append([]byte("GIF89a"), 0x30, 0x75, 0x30, 0x75, 0, 0, 0)
+	if _, err := shrinkGrey(huge); err == nil || err.Error() != "túl nagy kép" {
+		t.Errorf("huge picture: %v", err)
+	}
+}

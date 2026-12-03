@@ -83,7 +83,8 @@ AppWindow {
                 page = "login";
                 // A new QR only when a new login starts, so the code doesn't redraw every poll.
                 if (d.login && d.login.stage === "scan" && oldStage !== "scan") qrRev++;
-                line = "";
+                // An error from starting the login stays readable until the next step.
+                if (d.login && d.login.stage && d.login.stage !== "error") line = "";
                 return;
             }
             if (wasLogin) page = "home";
@@ -93,7 +94,8 @@ AppWindow {
 
     function loadHome() {
         request("GET", "/home", null, function(d) {
-            if (d.rev !== home.rev) {
+            // rev moves with every message anywhere; only a changed list is worth a redraw.
+            if (JSON.stringify([d.dms, d.guilds]) !== JSON.stringify([home.dms, home.guilds])) {
                 home = d;
                 Cache.save("discord/home", d);
             }
@@ -108,11 +110,23 @@ AppWindow {
         var hit = Cache.load("discord/guild/" + g.id);
         if (hit) guild = hit.value;
         line = "Betöltés…";
-        request("GET", "/guild/" + g.id, null, function(d) {
-            guild = d;
-            Cache.save("discord/guild/" + g.id, d);
-            line = stateLine();
+        loadGuild();
+    }
+
+    function loadGuild() {
+        var id = guild.id;
+        request("GET", "/guild/" + id, null, function(d) {
+            if (!guild || guild.id !== id) return;
+            if (JSON.stringify(d.channels) !== JSON.stringify(guild.channels)) guild = d;
+            Cache.save("discord/guild/" + id, d);
+            if (page === "guild") line = stateLine();
         });
+    }
+
+    function count(rows) {
+        var n = 0;
+        for (var i = 0; rows && i < rows.length; i++) if (rows[i].unread) n++;
+        return n ? " (" + n + ")" : "";
     }
 
     function openChannel(id, title) {
@@ -133,7 +147,12 @@ AppWindow {
             if (page !== "channel" || chatId !== id) return;
             if (!first && chat && d.rev === chat.rev) return;
             var atEnd = first || messages.atEnd();
+            // Replacing the list would jump to its top: remember the message that is on top now.
+            var top = messages.list.indexAt(10, messages.list.contentY + 10);
+            var topId = !atEnd && top >= 0 && chat.messages[top] ? chat.messages[top].id : "";
             chat = d;
+            for (var i = 0; topId !== "" && i < d.messages.length; i++)
+                if (d.messages[i].id === topId) messages.list.positionViewAtIndex(i, ListView.Beginning);
             Cache.save("discord/chan/" + id, d);
             Cache.prune("discord/chan/", 30);
             line = d.canSend ? stateLine() : "Ebbe a csatornába nem írhatsz";
@@ -179,7 +198,7 @@ AppWindow {
     }
 
     function back() {
-        if (page === "channel" && guild && chat && !chat.dm) page = "guild";
+        if (page === "channel" && guild && chat && !chat.dm) { page = "guild"; loadGuild(); }
         else { page = "home"; loadHome(); }
         writing = false;
         line = stateLine();
@@ -200,7 +219,8 @@ AppWindow {
         onTriggered: {
             if (root.page === "channel") root.loadChannel(false);
             else if (root.page === "login") root.refreshStatus();
-            else if (root.page === "home") root.loadHome();
+            else if (root.page === "home") root.refreshStatus();
+            else if (root.page === "guild") root.loadGuild();
         }
     }
 
@@ -279,8 +299,8 @@ AppWindow {
             id: tabs
             visible: root.page === "home"
             spacing: 16
-            PillButton { label: "Üzenetek"; selected: root.tab === "dms"; onClicked: root.tab = "dms" }
-            PillButton { label: "Szerverek"; selected: root.tab === "guilds"; onClicked: root.tab = "guilds" }
+            PillButton { label: "Üzenetek" + root.count(root.home.dms); selected: root.tab === "dms"; onClicked: root.tab = "dms" }
+            PillButton { label: "Szerverek" + root.count(root.home.guilds); selected: root.tab === "guilds"; onClicked: root.tab = "guilds" }
         }
 
         Pager {
@@ -441,7 +461,7 @@ AppWindow {
                             Label {
                                 id: replyText
                                 width: list.width - 40
-                                text: msg.m.reply ? "↪ " + msg.m.reply.author + ": " + msg.m.reply.text : ""
+                                text: msg.m.reply ? "› " + msg.m.reply.author + ": " + msg.m.reply.text : ""
                                 font.pixelSize: Theme.smallSize
                                 elide: Text.ElideRight
                             }
@@ -519,7 +539,7 @@ AppWindow {
                 }
                 PillButton {
                     label: "Lejjebb ›"
-                    onClicked: list.contentY = Math.min(list.originY + list.contentHeight - list.height, list.contentY + list.height * 0.85)
+                    onClicked: list.contentY = Math.max(list.originY, Math.min(list.originY + list.contentHeight - list.height, list.contentY + list.height * 0.85))
                 }
                 PillButton { label: "Legújabb"; onClicked: list.positionViewAtEnd() }
             }
@@ -540,10 +560,11 @@ AppWindow {
                 Label {
                     id: draftText
                     anchors { left: parent.left; right: sendRow.left; verticalCenter: parent.verticalCenter; leftMargin: 28; rightMargin: 20 }
-                    text: root.draft === "" ? "Üzenet…" : root.draft + "|"
+                    // The end of a long draft is what is being typed, so that is what shows.
+                    text: root.draft === "" ? "Üzenet…" : (root.draft.length > 220 ? "…" + root.draft.slice(-220) : root.draft) + "|"
                     wrapMode: Text.Wrap
                     maximumLineCount: 5
-                    elide: Text.ElideLeft
+                    elide: Text.ElideRight
                     textFormat: Text.PlainText
                 }
                 Row {
@@ -590,7 +611,8 @@ AppWindow {
                     onClicked: {
                         root.confirmLogout = false;
                         root.home = { dms: [], guilds: [], rev: -1 };
-                        Cache.save("discord/home", root.home);
+                        // Nothing of the account stays on the tablet.
+                        Cache.prune("discord/", 0);
                         root.request("POST", "/logout", {}, function(d) { root.status = d; root.page = "login"; });
                     }
                 }

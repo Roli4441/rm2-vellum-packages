@@ -8,6 +8,10 @@ Item {
     property string title
     property string status
     property int titleSize: Theme.titleSize
+    // The time at the right of the status line: an app fills the screen, so the
+    // tablet's own clock is hidden. Redrawn once a minute.
+    property bool clock: true
+    property string now: Qt.formatTime(new Date(), "HH:mm")
     default property alias actions: actionRow.data
 
     anchors { left: parent.left; right: parent.right; top: parent.top; margins: Theme.margin }
@@ -34,9 +38,23 @@ Item {
         width: parent.width * 0.58
     }
     Label {
-        anchors { left: parent.left; right: parent.right; top: stroke.bottom; topMargin: 14 }
+        anchors { left: parent.left; right: clockText.left; rightMargin: 20; top: stroke.bottom; topMargin: 14 }
         elide: Text.ElideRight
         text: header.status
         font.pixelSize: Theme.statusSize
+    }
+    Label {
+        id: clockText
+        anchors { right: parent.right; top: stroke.bottom; topMargin: 14 }
+        visible: header.clock
+        width: visible ? implicitWidth : 0
+        text: header.now
+        font.pixelSize: Theme.statusSize
+        font.weight: Font.DemiBold
+    }
+    Timer {
+        // Ticks often, draws rarely: the text only changes when the minute does.
+        interval: 5000; repeat: true; running: header.clock
+        onTriggered: header.now = Qt.formatTime(new Date(), "HH:mm")
     }
 }

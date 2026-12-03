@@ -34,6 +34,13 @@ assert.strictEqual(L.prettySubject(ev[0].subject), "Digital intelligence 112");
 const days = L.upcomingDays(ev, new Date(2027, 0, 23, 12), 7);
 assert.strictEqual(days.length, 1);
 assert.strictEqual(L.upcomingDays(ev, new Date(2027, 0, 24), 7).length, 0);
+// maxDays counts calendar days, not days that happen to have a class
+const at = (d, h) => ({ start: new Date(2027, 0, d, h), end: new Date(2027, 0, d, h + 1) });
+const spread = [at(1, 9), at(8, 9), at(15, 9), at(22, 9), at(29, 9)];
+assert.strictEqual(L.upcomingDays(spread, new Date(2027, 0, 1, 12), 21).length, 3);
+assert.strictEqual(L.nextEvent(spread, new Date(2027, 0, 1, 9, 30)), spread[0]);   // on right now
+assert.strictEqual(L.nextEvent(spread, new Date(2027, 0, 1, 11)), spread[1]);
+assert.strictEqual(L.nextEvent(spread, new Date(2027, 1, 1)), null);
 
 assert.strictEqual(L.codeFromUrl("https://my.logiscool.com/auth/scoolcode?code=a%2Fb&state=%7B%7D"), "a/b");
 assert.strictEqual(L.codeFromUrl("https://oauth.scoolcode.com/password-login"), "");
@@ -52,6 +59,7 @@ assert.strictEqual(s.length, 2);
 assert.strictEqual(s[0].title, "Bevezetés");
 assert.ok(s[0].html.includes('<img src="https://e/x.png" width="1000"/>'));
 assert.ok(s[0].html.includes("print(1&lt;2)"));
+assert.ok(!s[0].html.includes("<pre>"));   // Qt never wraps <pre>
 assert.strictEqual(s[1].title, "Kvíz");
 
 const tree = { curricula: [{ name: "B", subjects: [{ id: "s1" }] }, { name: "a", subjects: [{ id: "s2" }] }],
@@ -61,6 +69,20 @@ assert.strictEqual(cur.length, 1);
 assert.strictEqual(cur[0].subjects[0].courseTypes[0].label, "DI · hu-HU");
 const les = L.lessonsOf([{ id: "x", lessonIndex: 2, name: "Ciklus" }, { id: "y", lessonIndex: 0 }, { id: "z", lessonIndex: 1, published: false }]);
 assert.deepStrictEqual(les.map(l => l.title), ["2. óra: Ciklus"]);
+
+// The timetable's subject -> the MyLogiscool course type with the same number.
+const types = [
+  { id: "open", name: "Open day for Digital Intelligence 112", version: 1 },
+  { id: "v1", name: "112 - Digital Intelligence", version: 1 },
+  { id: "v2", name: "112 - Digital Intelligence", version: 2 },
+  { id: "other", name: "311 - Mix Basic", version: 9 }];
+const subject = { key: "digital.intelligence.112", name: "Digital Intelligence 112 Kurzus" };
+assert.strictEqual(L.matchCourseType(subject, types), "v2");
+assert.strictEqual(L.matchCourseType(subject, types.slice().reverse()), "v2");
+// a first candidate that ties with "nothing yet" used to throw
+assert.strictEqual(L.matchCourseType({ key: "digital.intelligence.112", name: "" }, types), "v2");
+assert.strictEqual(L.matchCourseType({ key: "no.number", name: "" }, types), "");
+assert.strictEqual(L.matchCourseType(null, types), "");
 
 console.log("ok");
 

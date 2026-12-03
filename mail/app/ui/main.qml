@@ -9,60 +9,88 @@ AppWindow {
     readonly property string feedUrl: "@FEED_URL@"
     property var messages: []
     property var current: null
+    // The inbox's line (refresh time, errors) and the line of the message being opened.
     property string status: ""
+    property string msgStatus: ""
     // When the inbox on screen was downloaded; it stays while offline or refreshing.
     property string savedAt: ""
 
-    property var pending: null
+    // The list on screen: one account or all ("" = all), optionally unread only.
+    property string account: ""
+    property bool unreadOnly: false
+    readonly property var accounts: {
+        var seen = [];
+        for (var i = 0; i < messages.length; i++)
+            if (seen.indexOf(messages[i].accountName) < 0) seen.push(messages[i].accountName);
+        return seen;
+    }
+    readonly property var shown: messages.filter(function(m) {
+        return (account === "" || m.accountName === account) && (!unreadOnly || m.unread);
+    })
+    readonly property int unread: messages.filter(function(m) { return m.unread; }).length
+    onAccountsChanged: if (account !== "" && accounts.indexOf(account) < 0) account = ""
+    onAccountChanged: pager.page = 0
+    onUnreadOnlyChanged: pager.page = 0
 
-    function request(path, onDone) {
+    // The newest request of each kind ("inbox", "msg"); an older one's answer is ignored.
+    property var pending: ({})
+
+    function request(kind, path, onDone, onFail) {
         if (feedUrl.indexOf("https://") !== 0) {
-            status = "Hiba: hiányzik a szerver címe, a build.py-t a címmel kell futtatni";
+            onFail("hiányzik a szerver címe, a build.py-t a címmel kell futtatni");
             return;
         }
         // No abort() of the old request: it can crash this Qt. Its answer is ignored instead.
         var xhr = new XMLHttpRequest();
-        pending = xhr;
+        // XMLHttpRequest has no timeout of its own here; a hung request would leave "Frissítés…" forever.
+        var timer = Qt.createQmlObject("import QtQuick 2.15; Timer { interval: 45000 }", root);
+        var finished = false;
+        function finish(error, data) {
+            if (finished) return;
+            finished = true;
+            timer.destroy();
+            if (pending[kind] !== xhr) return;
+            pending[kind] = null;
+            if (error === "") onDone(data); else onFail(error);
+        }
+        pending[kind] = xhr;
+        timer.triggered.connect(function() { finish("a szerver nem válaszolt időben"); });
         xhr.onreadystatechange = function() {
-            if (xhr.readyState !== XMLHttpRequest.DONE || pending !== xhr) return;
-            pending = null;
-            timeout.stop();
+            if (xhr.readyState !== XMLHttpRequest.DONE) return;
             var data = null;
             try { data = JSON.parse(xhr.responseText); } catch (e) {}
-            if (xhr.status === 200 && data) onDone(data);
-            else if (xhr.status === 0) root.fail("nem érhető el a szerver (nincs wifi, vagy HTTPS-hiba)");
-            else root.fail(data && data.error ? data.error : ("HTTP " + xhr.status));
+            if (xhr.status === 200 && data) finish("", data);
+            else if (xhr.status === 0) finish("nem érhető el a szerver (nincs wifi, vagy HTTPS-hiba)");
+            else finish(data && data.error ? data.error : ("HTTP " + xhr.status));
         };
         xhr.open("GET", feedUrl + path);
         xhr.send();
-        timeout.restart();
+        timer.start();
     }
 
-    // XMLHttpRequest has no timeout of its own here; a hung request would leave "Frissítés…" forever.
-    Timer {
-        id: timeout
-        interval: 45000
-        onTriggered: {
-            if (!root.pending) return;
-            root.pending = null;
-            root.fail("a szerver nem válaszolt időben");
-        }
-    }
-
-    function fail(message) {
-        status = "Hiba: " + message + (savedAt !== "" ? " · mentett adat: " + savedAt : "");
-    }
+    function savedNote() { return savedAt !== "" ? " · mentett adat: " + savedAt : ""; }
 
     function refresh() {
-        status = "Frissítés…" + (savedAt !== "" ? " · mentett adat: " + savedAt : "");
-        request("/inbox", function(d) {
-            messages = d.messages || [];
+        status = "Frissítés…" + savedNote();
+        request("inbox", "/inbox", function(d) {
+            var fresh = d.messages || [];
+            var errors = d.errors || [];
+            var stale = d.stale || [];
+            for (var i = 0; i < stale.length; i++)
+                errors.push(stale[i].accountName + ": utolsó frissítés " + Cache.when(stale[i].received * 1000));
+            // Every account failed and nothing came: the list on screen is worth more than an empty one.
+            if (errors.length && !fresh.length && messages.length) {
+                status = "Hiba: " + errors.join(" · ") + savedNote();
+                return;
+            }
+            messages = fresh;
             Cache.save("rm-mail/inbox", messages);
             savedAt = Qt.formatTime(new Date(), "HH:mm");
-            var errors = d.errors || [];
-            if (errors.length) status = errors.join("\n");
+            if (errors.length) status = "Hiba: " + errors.join(" · ");
             else if (!messages.length) status = "Nincs levél a beérkezettek között";
-            else status = "Frissítve " + Qt.formatTime(new Date(), "HH:mm");
+            else status = "Frissítve " + savedAt + " · " + (unread ? unread + " olvasatlan" : "nincs olvasatlan");
+        }, function(message) {
+            status = "Hiba: " + message + savedNote();
         });
     }
 
@@ -71,22 +99,36 @@ AppWindow {
         var key = "rm-mail/msg/" + m.account + "/" + m.uid;
         var hit = Cache.load(key);
         if (hit) {
+            msgStatus = "";
             current = hit.value;
             return;
         }
-        status = "Betöltés…";
-        request("/msg/" + m.account + "/" + m.uid, function(d) {
+        msgStatus = "Levél betöltése…";
+        request("msg", "/msg/" + m.account + "/" + m.uid, function(d) {
+            msgStatus = "";
             current = d;
-            status = "";
             Cache.save(key, d);
             Cache.prune("rm-mail/msg/", 100);
+        }, function(message) {
+            msgStatus = "Hiba: " + message;
         });
+    }
+
+    function closeMessage() {
+        current = null;
+        msgStatus = "";
     }
 
     function shortDate(ts) {
         if (!ts) return "";
         var d = new Date(ts * 1000), now = new Date();
         return d.toDateString() === now.toDateString() ? Qt.formatTime(d, "HH:mm") : Qt.formatDate(d, "MM.dd.");
+    }
+
+    // "elso@gmail.com" -> "elso": short enough for a tab.
+    function shortAccount(name) {
+        var at = name.indexOf("@");
+        return at > 0 ? name.substring(0, at) : name;
     }
 
     Component.onCompleted: {
@@ -101,10 +143,10 @@ AppWindow {
     Header {
         id: header
         title: root.current ? "Levél" : "Levelek"
-        status: root.current && root.status === "" ? root.current.accountName : root.status
+        status: root.msgStatus !== "" ? root.msgStatus : root.current ? root.current.accountName : root.status
 
         PillButton { width: 240; visible: !root.current; label: "Frissítés"; onClicked: root.refresh() }
-        PillButton { width: 200; visible: root.current !== null; label: "Vissza"; onClicked: root.current = null }
+        PillButton { width: 200; visible: root.current !== null; label: "Vissza"; onClicked: root.closeMessage() }
         PillButton { width: 180; label: "Bezár"; onClicked: root.close() }
     }
 
@@ -112,12 +154,36 @@ AppWindow {
         anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: parent.bottom }
         anchors { leftMargin: Theme.margin; rightMargin: Theme.margin; topMargin: 32; bottomMargin: 40 }
 
+        // Filters: the accounts (only when there is more than one) and unread only.
+        Row {
+            id: tabs
+            visible: !root.current
+            height: Theme.buttonHeight
+            spacing: 16
+            Repeater {
+                model: root.accounts.length > 1 ? [""].concat(root.accounts) : []
+                PillButton {
+                    label: modelData === "" ? "Mind" : root.shortAccount(modelData)
+                    selected: root.account === modelData
+                    onClicked: root.account = modelData
+                }
+            }
+        }
+        PillButton {
+            anchors.right: parent.right
+            visible: !root.current
+            label: "Csak olvasatlan" + (root.unread ? " (" + root.unread + ")" : "")
+            selected: root.unreadOnly
+            onClicked: root.unreadOnly = !root.unreadOnly
+        }
+
         // Inbox
         Pager {
-            anchors.fill: parent
+            id: pager
+            anchors { left: parent.left; right: parent.right; top: tabs.bottom; topMargin: Theme.gap; bottom: parent.bottom }
             visible: !root.current
-            items: root.messages
-            perPage: 8
+            items: root.shown
+            perPage: 7
             rowHeight: 176
             delegate: Item {
                 Card {
@@ -160,8 +226,9 @@ AppWindow {
         }
         Label {
             anchors.centerIn: parent
-            visible: !root.current && root.messages.length === 0
-            text: "Nincs megjeleníthető levél."
+            visible: !root.current && root.shown.length === 0
+            text: root.messages.length === 0 ? "Nincs megjeleníthető levél."
+                : root.unreadOnly ? "Nincs olvasatlan levél." : "Ebben a fiókban nincs levél."
             font.pixelSize: 36
         }
 
@@ -180,7 +247,13 @@ AppWindow {
                 wrapMode: Text.Wrap
             }
             Label { width: parent.width; text: root.current ? root.current.from : ""; font.pixelSize: 30; wrapMode: Text.Wrap }
-            Label { width: parent.width; text: root.current ? root.current.date : ""; font.pixelSize: Theme.smallSize; wrapMode: Text.Wrap }
+            Label {
+                width: parent.width
+                // "ts" in the tablet's own time zone; "date" is the text an older server or saved copy has.
+                text: !root.current ? "" : root.current.ts
+                    ? Qt.formatDateTime(new Date(root.current.ts * 1000), "yyyy.MM.dd. HH:mm") : (root.current.date || "")
+                font.pixelSize: Theme.smallSize; wrapMode: Text.Wrap
+            }
             Label {
                 width: parent.width
                 visible: !!(root.current && root.current.attachments && root.current.attachments.length > 0)

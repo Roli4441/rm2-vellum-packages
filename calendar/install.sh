@@ -1,14 +1,21 @@
 #!/bin/sh
 # Install remarkable-calendar on the reMarkable 2
-# Run this ON the device after copying files to ~/remarkable-calendar/
+# Run this ON the device, from the folder the files were copied to (any name).
 
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 CONF="/home/root/.config/remarkable-calendar.conf"
+PYTHON=/home/root/.python/bin/python3
 
-# Copy systemd units
-cp "$SCRIPT_DIR/systemd/remarkable-calendar.service" /etc/systemd/system/
+if [ ! -x "$PYTHON" ]; then
+    echo "No Python on the tablet: $PYTHON" >&2
+    echo "Install it first (see README), then run this again." >&2
+    exit 1
+fi
+
+# Copy systemd units; the service runs the script from this folder, whatever its name
+sed "s|/home/root/remarkable-calendar/|$SCRIPT_DIR/|"     "$SCRIPT_DIR/systemd/remarkable-calendar.service" > /etc/systemd/system/remarkable-calendar.service
 cp "$SCRIPT_DIR/systemd/remarkable-calendar.timer" /etc/systemd/system/
 systemctl daemon-reload
 

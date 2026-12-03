@@ -133,7 +133,9 @@ func newHandler(secret string, sess *Session, db *Store, media *MediaCache) http
 		respondStatus(w, sess, sess.RestoreHistory(ctx, strings.TrimSpace(body.PIN)))
 	})
 	mux.HandleFunc("POST /logout", func(w http.ResponseWriter, r *http.Request) {
-		respondStatus(w, sess, sess.Logout(r.Context()))
+		err := sess.Logout(r.Context())
+		media.Clear()
+		respondStatus(w, sess, err)
 	})
 	mux.HandleFunc("GET /threads", func(w http.ResponseWriter, r *http.Request) {
 		threads, err := db.Threads(r.Context(), sess.Me(), 60)
@@ -161,10 +163,9 @@ func newHandler(secret string, sess *Session, db *Store, media *MediaCache) http
 		}
 		if msgs == nil {
 			msgs = []Message{}
-		} else {
-			// Read only here, on the server: the other side sees no "seen".
-			_ = db.MarkRead(r.Context(), id, msgs[len(msgs)-1].TS)
 		}
+		// Read only here, on the server: the other side sees no "seen".
+		_ = db.MarkThreadRead(r.Context(), id)
 		typ, _ := db.ThreadType(r.Context(), id)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"id":        strconv.FormatInt(id, 10),

@@ -16,7 +16,7 @@ MANIFEST = {
     "name": "Messenger",
     "loadsBackend": False,
     "entry": "/ui/main.qml",
-    "supportsScaling": True,
+    "supportsScaling": False,
     "canHaveMultipleFrontends": False,
 }
 

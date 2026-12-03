@@ -76,3 +76,11 @@ func TestMediaRouteKeepsEscapedSlash(t *testing.T) {
 		t.Fatalf("msg = %q", got)
 	}
 }
+
+// A header that claims a huge picture is refused before it is decoded.
+func TestShrinkRefusesHugePicture(t *testing.T) {
+	huge := append([]byte("GIF89a"), 0x30, 0x75, 0x30, 0x75, 0, 0, 0)
+	if _, err := shrink(huge); err == nil || err.Error() != "image too large" {
+		t.Fatalf("got %v", err)
+	}
+}

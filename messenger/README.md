@@ -34,6 +34,7 @@ Egy fiókot a Meta zárolt, amikor ugyanaz a session egyszerre jelent meg magyar
 - **Offline**: az utolsó chatlista és 30 megnyitott chat a tableten marad (`design/ui/Cache.js`).
 - **Olvasottság** csak a szerveren: a másik fél nem kap „látta” jelzést.
 - **Kilépés**: a szerver mindent töröl (sütik, kulcsok, üzenetek, képek).
+- Az `rm-socks` csak nyilvános címre csatlakozik: a tablet saját portjait és az otthoni hálózat gépeit nem éri el rajta senki.
 
 ## API
 

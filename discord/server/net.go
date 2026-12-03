@@ -174,7 +174,14 @@ func (n *netClient) fetch(ctx context.Context, url string, limit int64) ([]byte,
 		return nil, err
 	}
 	req.Header.Set("User-Agent", userAgent)
-	resp, err := n.http.Do(req)
+	client := *n.http
+	client.CheckRedirect = func(next *http.Request, _ []*http.Request) error {
+		if !discordHost(next.URL.String()) {
+			return errors.New("átirányítás idegen címre")
+		}
+		return nil
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
