@@ -10,6 +10,11 @@ Az e-ink miatt minden mozgó pixel szellemképet hagy, ezért a szabályok a nyu
 - **Outfit betű**, három vastagság: Regular, SemiBold, Bold. Az olvasatlan, a kiválasztott és a cím vastagabb.
 - **Nincs animáció és nincs sima görgetés.** A hosszú tartalom lapoz (`PageView`, `Pager`), a nyilak egyszerre egy oldalt ugranak.
 - **Nagy célfelületek.** A gombok 88 px magasak és kerekek. Egy kártya bárhol megérinthető.
+- **Az érintés látszik.** Amíg az ujj rajta van, a gomb inverzre vált, a kártya kerete megvastagszik: e-inken ez az egyetlen
+  jele, hogy a koppintás megérkezett. Az a gomb, ami épp nem csinál semmit (az első oldalon a ‹), a helyén marad hajszálvékony kerettel.
+- **Idegen szöveg sosem jelölőnyelv.** A `Label` alapból `PlainText`: egy név vagy üzenet `<b>`-je betűként látszik.
+  Ahol tényleg formázott szöveg kell (Claude válasza, Logiscool óravázlat), ott az elem maga állítja át.
+- Csak olyan jel szerepeljen feliratban, ami az Outfitben megvan (‹ › • ✓ → ↑ … megvan, ↪ ● ○ nincs: ezeket rajzolni kell).
 - **Minden képernyő teteje ugyanaz** (`Header`): nagy félkövér cím, alatta a tintacsík, alatta egy állapotsor
   (frissítés ideje, hiba, betöltés). A gombok jobbra fent vannak.
 - Széltől 56 px margó, a blokkok között 28 px. A kártyák lekerekítése 28 px, a keretek 3 px vastagok.
@@ -25,8 +30,8 @@ Az e-ink miatt minden mozgó pixel szellemképet hagy, ezért a szabályok a nyu
 |---|---|
 | `Theme.js` | színek, méretek, betű egy helyen: `import "Theme.js" as Theme` |
 | `AppWindow.qml` | az app gyökere: fehér lap, betűk betöltése, AppLoad `close`/`unloading` |
-| `Header.qml` | cím + tintacsík + állapotsor, a beletett `PillButton`-ok jobbra fent |
-| `PillButton.qml` | kerek gomb; `selected` = inverz (fülnek is) |
+| `Header.qml` | cím + tintacsík + állapotsor, a beletett `PillButton`-ok jobbra fent; az állapotsor jobb szélén az óra (`clock: false` kikapcsolja) |
+| `PillButton.qml` | kerek gomb; `selected` = inverz (fülnek is), `enabled: false` = halvány keret |
 | `Card.qml` | lekerekített, keretes, érinthető blokk (listasor) |
 | `Pager.qml` | lista, lapokra bontva, ‹ › gombokkal |
 | `PageView.qml` | hosszú szöveg lapozva, alul balra saját gombokkal (`toolbar`) |
@@ -37,7 +42,7 @@ Az e-ink miatt minden mozgó pixel szellemképet hagy, ezért a szabályok a nyu
 
 ## Használat
 
-- **Háttérprogram nélküli app** (Hírek, Időjárás, Levelek): a `build.py` a `design/appbuild.py`-t hívja, ami a `design/ui`
+- **Háttérprogram nélküli app** (Hírek, Időjárás, Levelek, Discord, Messenger, Logiscool): a `build.py` a `design/appbuild.py`-t hívja, ami a `design/ui`
   minden fájlját az app `ui/` mappája mellé teszi a `resources.rcc`-ben. Így a `main.qml` import nélkül látja őket.
 - **Go-háttérprogramos app** (Claude, Tinta): az `application.qrc` aliasszal hivatkozik rájuk:
   `<file alias="ui/Label.qml">../design/ui/Label.qml</file>`.

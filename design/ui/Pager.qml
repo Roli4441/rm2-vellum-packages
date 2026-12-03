@@ -39,6 +39,7 @@ Item {
                 width: 120; height: 84
                 fontSize: 52
                 label: modelData[0]
+                enabled: modelData[1] < 0 ? pager.page > 0 : pager.page < pager.pageCount - 1
                 onClicked: pager.page = Math.max(0, Math.min(pager.pageCount - 1, pager.page + modelData[1]))
             }
         }

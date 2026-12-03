@@ -89,6 +89,7 @@ Item {
             width: 130; height: parent.height
             fontSize: 52
             label: "‹"
+            enabled: view.contentY > 1
             onClicked: {
                 page.follow = false
                 view.contentY = Math.max(0, view.contentY - page.step)
@@ -98,6 +99,7 @@ Item {
             width: 130; height: parent.height
             fontSize: 52
             label: "›"
+            enabled: view.contentY < view.contentHeight - view.height - 2
             onClicked: {
                 page.follow = false
                 view.contentY = Math.min(Math.max(0, view.contentHeight - view.height), view.contentY + page.step)

@@ -55,6 +55,7 @@ Item {
             fontSize: 52
             visible: view.pageCount > 1
             label: "‹"
+            enabled: view.pageIndex > 0
             onClicked: view.turn(-1)
         }
         PillButton {
@@ -62,6 +63,7 @@ Item {
             fontSize: 52
             visible: view.pageCount > 1
             label: "›"
+            enabled: !view.atEnd
             onClicked: view.turn(1)
         }
     }

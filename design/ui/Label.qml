@@ -5,4 +5,6 @@ Text {
     font.family: Theme.font
     font.pixelSize: Theme.bodySize
     color: Theme.ink
+    // Names and messages come from other people: never read them as markup.
+    textFormat: Text.PlainText
 }

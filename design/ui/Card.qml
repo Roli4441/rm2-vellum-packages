@@ -9,7 +9,8 @@ Rectangle {
 
     radius: Theme.radius
     color: selected ? Theme.ink : Theme.paper
-    border { width: Theme.line; color: Theme.ink }
+    // Thicker while a finger is on it, so a tap shows before the next screen draws.
+    border { width: touch.pressed ? Theme.line * 3 : Theme.line; color: Theme.ink }
 
-    MouseArea { anchors.fill: parent; onClicked: card.clicked() }
+    MouseArea { id: touch; anchors.fill: parent; onClicked: card.clicked() }
 }
