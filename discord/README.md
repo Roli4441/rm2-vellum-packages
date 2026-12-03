@@ -11,7 +11,9 @@ Két rész, a Messenger mintájára:
 
 A szerver minden kapcsolata (gateway, API, képek) a `127.0.0.1:1080` SOCKS5 proxyn megy, ami a Messengerhez épített
 tablet-alagút (`messenger/tunnel`: `rm-socks` + `rm-messenger-tunnel`). Közvetlenül sosem csatlakozik: ha a tablet alszik,
-a szerver vár, és növekvő szünetekkel próbálja újra (legfeljebb 5 percenként). A tablet appjának kérése azonnali újrapróbát indít.
+a szerver vár, és növekvő szünetekkel próbálja újra (legfeljebb 5 percenként; ha a Discord bontotta a kapcsolatot, 10 perc múlva).
+Ha a tablet legalább egy perc csend után újra kér valamit (felébredt), a szerver azonnal újrapróbál.
+Képet csak a Discord saját címeiről tölt le (`*.discordapp.net`, `*.discordapp.com`, `*.discord.com`), így egy üzenet nem nyittathat meg vele más címet.
 
 ## Belépés: QR-kód
 
@@ -31,7 +33,7 @@ Minden a `/<DISCORD_SECRET>` alatt van:
 
 | Kérés | Mit csinál |
 |---|---|
-| `GET /status` | `logged_out` (a `login.stage`: `starting`, `scan`, `confirm`, `error`), `connecting`, `ready`, `waiting`, `error` |
+| `GET /status` | `logged_out` (a `login.stage`: `starting`, `scan`, `confirm`, `done`, `error`), `connecting`, `ready`, `waiting`, `error` |
 | `POST /login/start`, `POST /login/cancel`, `GET /login/qr.png` | QR-belépés |
 | `POST /logout` | kilépés (a Discordnál is) |
 | `GET /home` | privát üzenetek (legutóbbi 80) és a szerverek, olvasatlan / említés jelzéssel |
@@ -41,7 +43,9 @@ Minden a `/<DISCORD_SECRET>` alatt van:
 | `POST /channel/<id>/ack` | olvasottnak jelölés, mint amikor a böngészőben megnézed |
 | `GET /img/<kulcs>.jpg` | kép, szürkén, legfeljebb 1000 px (30 napig a VM-en tárolva) |
 
-A válaszokban a `rev` csak akkor változik, ha tényleg jött valami, így a tablet csak ekkor rajzol újra.
+Egy csatorna `rev`-je csak akkor változik, ha abban tényleg jött valami, így a tablet csak ekkor rajzol újra.
+A listáknál a tablet magát a listát hasonlítja össze, mert a közös `rev` bármelyik szerver üzenetére változik.
+A `home` és a `guild` is belépést kér (401, ha nincs), az azonosítók csak számok lehetnek.
 
 ## VM
 
