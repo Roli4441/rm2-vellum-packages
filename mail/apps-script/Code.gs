@@ -9,7 +9,9 @@ const MAX_BODY = 30000;
 function push() {
   const threads = GmailApp.search('in:inbox', 0, LIMIT);
   const messages = threads.map(function (thread) {
-    const m = thread.getMessages().pop();
+    // The newest message that is in the inbox: a reply of your own is the thread's last one, not this.
+    const all = thread.getMessages();
+    const m = all.filter(function (x) { return x.isInInbox(); }).pop() || all.pop();
     return {
       uid: m.getId(),
       from: m.getFrom(),
@@ -21,12 +23,18 @@ function push() {
       attachments: m.getAttachments({includeInlineImages: false}).map(function (a) { return a.getName(); }),
     };
   });
-  const res = UrlFetchApp.fetch(PUSH_URL, {
-    method: 'post',
-    contentType: 'application/json',
-    payload: JSON.stringify({accountName: Session.getActiveUser().getEmail(), messages: messages}),
-    muteHttpExceptions: true,
-  });
+  let res;
+  try {
+    res = UrlFetchApp.fetch(PUSH_URL, {
+      method: 'post',
+      contentType: 'application/json',
+      payload: JSON.stringify({accountName: Session.getActiveUser().getEmail(), messages: messages}),
+      muteHttpExceptions: true,
+    });
+  } catch (e) {
+    // The original error names the URL, token included, and would land in Google's failure mail.
+    throw new Error('push failed: network error');
+  }
   if (res.getResponseCode() !== 200) {
     throw new Error('push failed: HTTP ' + res.getResponseCode() + ' ' + res.getContentText());
   }

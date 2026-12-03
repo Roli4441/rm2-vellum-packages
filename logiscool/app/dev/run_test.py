@@ -13,7 +13,7 @@ import sys
 import tempfile
 import time
 
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import QStandardPaths, QUrl
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 
@@ -24,6 +24,13 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_FORCE_STDERR_LOGGING", "1")  # PASS/FAIL lines on Windows too
 os.environ.setdefault("QT_LOGGING_RULES", "qml.debug=true;js.debug=true")
 
+# The app's saved copies (design/ui/Cache.js) go to Qt's test folder, emptied first, so a
+# run neither sees an earlier run's data nor touches the real cache of this machine.
+QStandardPaths.setTestModeEnabled(True)
+shutil.rmtree(pathlib.Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.GenericDataLocation)) / "rm2-apps",
+              ignore_errors=True)
+
+code = 2
 mock = subprocess.Popen([sys.executable, str(HERE / "mock_logiscool.py")], stderr=subprocess.DEVNULL)
 time.sleep(1)
 try:

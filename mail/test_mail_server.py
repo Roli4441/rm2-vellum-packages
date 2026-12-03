@@ -49,6 +49,7 @@ class FakeConn:
 class Test(unittest.TestCase):
     def setUp(self):
         ms._cache.update(at=0.0, data=None)
+        ms._last_good.clear()
         patcher = mock.patch.object(ms, "open_inbox", lambda u, p: FakeConn())
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -82,6 +83,44 @@ class Test(unittest.TestCase):
                 urllib.request.urlopen(base + "/inbox")
         self.assertEqual(cm.exception.code, 500)
         self.assertIn("boom", json.load(cm.exception)["error"])
+
+    def test_failed_imap_keeps_the_last_list(self):
+        self.assertEqual(len(ms.imap_inbox()[0]), 3)
+        ms._cache.update(at=0.0, data=None)
+        with mock.patch.object(ms, "open_inbox", side_effect=OSError("no route")):
+            messages, errors = ms.imap_inbox()
+        self.assertEqual(len(messages), 3)
+        self.assertEqual(errors, ["a@gmail.com: no route"])
+
+    def test_body(self):
+        def parse(raw):
+            return ms.email.message_from_bytes(raw, policy=ms.email.policy.default)
+        alt = (b"Content-Type: multipart/alternative; boundary=b\r\n\r\n"
+               b"--b\r\nContent-Type: text/plain\r\n\r\n \r\n"
+               b"--b\r\nContent-Type: text/html\r\n\r\n<p>Szia</p>\r\n--b--\r\n")
+        self.assertEqual(ms.body_text(parse(alt)), "Szia", "empty plain part falls back to HTML")
+        # entities are decoded once: an escaped tag stays visible text
+        self.assertEqual(ms.html_to_text("<p>a &amp;lt;b&amp;gt; &amp; c</p>"), "a &lt;b&gt; & c")
+
+    def test_account_error_never_shows_the_entry(self):
+        with self.assertRaises(SystemExit) as cm:
+            ms.parse_accounts("user@gmail.com abcd efgh")
+        self.assertNotIn("abcd", str(cm.exception))
+        self.assertNotIn("gmail", str(cm.exception))
+
+    def test_push(self):
+        snap = ms.clean_push("suli", {"messages": [
+            {"uid": "1", "from": "T <t@x.hu>", "date": float("inf"), "attachments": 5, "body": "x"}]})
+        self.assertEqual(snap["messages"][0]["date"], 0)
+        self.assertEqual(snap["messages"][0]["attachments"], [])
+        with mock.patch.dict(ms._pushed, {"suli": {**snap, "received": 1}}, clear=True):
+            messages, stale = ms.pushed_inbox()
+            self.assertEqual(stale, [{"accountName": "suli", "received": 1}])
+            self.assertEqual(ms.pushed_message("suli", "1")["ts"], 0)
+            self.assertEqual(ms.inbox()["stale"], stale)
+
+    def test_message_has_epoch(self):
+        self.assertEqual(ms.imap_message(0, "13")["ts"], 1796025600)
 
 
 if __name__ == "__main__":

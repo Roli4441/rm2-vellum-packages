@@ -93,21 +93,28 @@ function parseIcs(text) {
     return out;
 }
 
-// Events from the start of `from`'s day, grouped by day: [{date, events: [...]}].
+// Events from the start of `from`'s day for `maxDays` days, grouped by day: [{date, events: [...]}].
 function upcomingDays(events, from, maxDays) {
     var dayStart = new Date(from.getFullYear(), from.getMonth(), from.getDate());
     var days = [];
     for (var i = 0; i < events.length; i++) {
         var e = events[i];
         if (e.end < dayStart) continue;
+        if (e.start - dayStart >= maxDays * 86400000) break;
         var key = e.start.toDateString();
         if (!days.length || days[days.length - 1].key !== key) {
-            if (days.length >= maxDays) break;
             days.push({ key: key, date: new Date(e.start.getFullYear(), e.start.getMonth(), e.start.getDate()), events: [] });
         }
         days[days.length - 1].events.push(e);
     }
     return days;
+}
+
+// The class that is on now, or else the next one; null when there is none left.
+function nextEvent(events, now) {
+    for (var i = 0; i < events.length; i++)
+        if (events[i].end >= now) return events[i];
+    return null;
 }
 
 // "digital.intelligence.112" -> "Digital intelligence 112"
@@ -194,7 +201,7 @@ function matchCourseType(crmSubject, courseTypes) {
         var score = 0;
         words.forEach(function(w) { if (name.indexOf(w) >= 0) score += 2; });
         if (/open day|camp|workshop/.test(name) !== event) score -= 5;
-        if (score > bestScore || (score === bestScore && (+c.version || 0) > (+best.version || 0))) { best = c; bestScore = score; }
+        if (score > bestScore || (best && score === bestScore && (+c.version || 0) > (+best.version || 0))) { best = c; bestScore = score; }
     });
     return best ? best.id : "";
 }
@@ -228,7 +235,8 @@ function entryHtml(e) {
     var c = e.content || {};
     switch (e.type) {
     case "text": return cleanHtml(typeof c === "string" ? c : c.text || "");
-    case "code": return cleanHtml(c.details || "") + "<pre>" + escapeHtml(c.code || "") + "</pre>";
+    // Not <pre>: Qt's rich text never wraps it, and a long line would run off the page.
+    case "code": return cleanHtml(c.details || "") + "<p style=\"white-space: pre-wrap; font-family: monospace\">" + escapeHtml(c.code || "") + "</p>";
     case "video": return cleanHtml(c.details || "") + "<p><i>▶ Videó (" + escapeHtml(c.source || "") + ") – a tableten nem játszható le</i></p>";
     case "task": return cleanHtml(c.details || "") + "<p><i>Feladat a MyLogiscoolban" + (c.project_kind ? " (" + escapeHtml(c.project_kind) + ")" : "") + "</i></p>";
     case "quiz": return "<p><b>Kvíz</b>" + (c.quizName ? ": " + escapeHtml(c.quizName) : "") + "</p>";
@@ -258,7 +266,7 @@ function cleanHtml(html, imageWidth) {
 if (typeof module !== "undefined") {
     module.exports = {
         parseEnvConfig: parseEnvConfig, authorizeUrl: authorizeUrl, codeFromUrl: codeFromUrl,
-        parseIcs: parseIcs, upcomingDays: upcomingDays, prettySubject: prettySubject,
+        parseIcs: parseIcs, upcomingDays: upcomingDays, nextEvent: nextEvent, prettySubject: prettySubject,
         curriculaFromTree: curriculaFromTree, curriculaFromLegacy: curriculaFromLegacy, lessonsOf: lessonsOf,
         matchCourseType: matchCourseType,
         lessonSections: lessonSections, cleanHtml: cleanHtml

@@ -53,6 +53,7 @@ Window {
         ["offline: timetable from cache", function() {
             app.icsUrl = "http://127.0.0.1:1/x.ics";
             app.env = { apiUrl: "http://127.0.0.1:1/api", oauthUrl: "http://127.0.0.1:1", clientId: "x", clientSecret: "x" };
+            app.view = "timetable";   // under another screen the timetable's refresh keeps quiet
             app.loadTimetable();
          }, function() { return app.status.indexOf("Hiba:") === 0 && app.status.indexOf("mentett adat:") > 0; },
          function() { check("saved timetable kept", app.days.length > 0, app.status); }],
