@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"syscall"
 	"time"
 )
 
@@ -36,6 +37,28 @@ func main() {
 	}
 }
 
+// outside dials only public addresses: the proxy is for reaching the internet from the
+// home connection, not the tablet itself or other machines on the home network. Checked
+// in Control, so it sees the address after DNS.
+var outside = net.Dialer{
+	Timeout: 15 * time.Second,
+	Control: func(_, address string, _ syscall.RawConn) error {
+		host, _, err := net.SplitHostPort(address)
+		if err != nil {
+			return err
+		}
+		if !public(net.ParseIP(host)) {
+			return errors.New("not a public address: " + host)
+		}
+		return nil
+	},
+}
+
+func public(ip net.IP) bool {
+	return ip != nil && !ip.IsLoopback() && !ip.IsPrivate() && !ip.IsLinkLocalUnicast() &&
+		!ip.IsLinkLocalMulticast() && !ip.IsMulticast() && !ip.IsUnspecified()
+}
+
 func serve(c net.Conn) {
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(30 * time.Second))
@@ -44,7 +67,7 @@ func serve(c net.Conn) {
 		log.Printf("handshake: %v", err)
 		return
 	}
-	up, err := net.DialTimeout("tcp", target, 15*time.Second)
+	up, err := outside.Dial("tcp", target)
 	if err != nil {
 		reply(c, 5) // connection refused
 		return

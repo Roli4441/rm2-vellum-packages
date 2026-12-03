@@ -192,8 +192,14 @@ func (s *Store) MarkRead(ctx context.Context, id, ts int64) error {
 	return err
 }
 
+// MarkThreadRead marks everything the thread has as read, also what has no stored message.
+func (s *Store) MarkThreadRead(ctx context.Context, id int64) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE threads SET read_ts = max(read_ts, last_ts) WHERE id = ?`, id)
+	return err
+}
+
 func (s *Store) DeleteThread(ctx context.Context, id int64) error {
-	for _, q := range []string{`DELETE FROM threads WHERE id = ?`, `DELETE FROM messages WHERE thread = ?`, `DELETE FROM members WHERE thread = ?`} {
+	for _, q := range []string{`DELETE FROM threads WHERE id = ?`, `DELETE FROM messages WHERE thread = ?`, `DELETE FROM members WHERE thread = ?`, `DELETE FROM media WHERE thread = ?`} {
 		if _, err := s.db.ExecContext(ctx, q, id); err != nil {
 			return err
 		}

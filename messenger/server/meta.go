@@ -346,7 +346,9 @@ func (s *Session) Logout(ctx context.Context) error {
 	s.stopLocked()
 	s.endLoginLocked()
 	s.creds, s.me, s.loginCli, s.step, s.state, s.errMsg = nil, 0, nil, nil, StateLoggedOut, ""
+	s.historyPIN = false
 	s.mu.Unlock()
+	forgetHistoryFetches()
 	return s.db.Wipe(ctx)
 }
 
@@ -372,6 +374,10 @@ func (s *Session) stopLocked() {
 // startConnect drops any current connection and connects again in the background, retrying with backoff.
 func (s *Session) startConnect() {
 	s.mu.Lock()
+	if s.creds == nil { // a delayed reconnect after logout: stay logged out
+		s.mu.Unlock()
+		return
+	}
 	s.stopLocked()
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
@@ -392,14 +398,17 @@ func (s *Session) connectLoop(ctx context.Context) {
 			s.stopLocked()
 			s.creds, s.me, s.state = nil, 0, StateLoggedOut
 			s.errMsg = "A Facebook kiléptetett, jelentkezz be újra"
+			s.historyPIN = false
 			s.mu.Unlock()
+			forgetHistoryFetches()
 			_ = s.db.Wipe(context.Background())
 			return
 		}
 		s.mu.Lock()
 		s.state, s.errMsg = StateError, "Nem sikerült csatlakozni: "+err.Error()
 		s.mu.Unlock()
-		wait := time.Duration(min(1<<attempt, 30)) * 10 * time.Second
+		// 10 s, 20 s, ... up to 5 minutes; the shift is capped so it can't overflow after hours of retries.
+		wait := time.Duration(min(1<<min(attempt, 5), 30)) * 10 * time.Second
 		select {
 		case <-time.After(wait):
 		case <-ctx.Done():
@@ -438,7 +447,9 @@ func (s *Session) connect(ctx context.Context) error {
 	s.handleTable(ctx, initial)
 	if err = cli.Connect(ctx); err != nil {
 		s.mu.Lock()
-		s.cli = nil
+		if s.cli == cli { // a newer connect may already have put its own client here
+			s.cli = nil
+		}
 		s.mu.Unlock()
 		cli.Disconnect()
 		return err
@@ -1048,4 +1059,11 @@ type kind struct{ encrypted, group bool }
 func threadKind(typ int64) kind {
 	tt := table.ThreadType(typ)
 	return kind{encrypted: tt.IsWhatsApp(), group: tt != table.UNKNOWN_THREAD_TYPE && !tt.IsOneToOne()}
+}
+
+// forgetHistoryFetches: after logout the next account starts with no "asked recently" marks.
+func forgetHistoryFetches() {
+	lastHistoryFetchMu.Lock()
+	lastHistoryFetch = map[int64]time.Time{}
+	lastHistoryFetchMu.Unlock()
 }

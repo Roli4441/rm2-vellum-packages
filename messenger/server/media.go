@@ -32,6 +32,7 @@ const (
 	maxImageSide   = 1000     // the chat bubble is at most ~1100 px wide on the 1404 px screen
 	maxImageBytes  = 15 << 20 // download limit
 	mediaCacheDays = 30
+	maxImagePixels = 40_000_000
 )
 
 type MediaCache struct {
@@ -66,12 +67,13 @@ func (mc *MediaCache) path(thread int64, msg string, idx int) string {
 // Get returns the shrunk grey JPEG of one picture, making it on first request.
 func (mc *MediaCache) Get(ctx context.Context, thread int64, msg string, idx int) ([]byte, error) {
 	p := mc.path(thread, msg, idx)
-	if data, err := os.ReadFile(p); err == nil {
-		return data, nil
-	}
+	// The database decides: a file left from a wiped account or a deleted thread is not served.
 	ref, ok := mc.db.Media(ctx, thread, msg, idx)
 	if !ok {
 		return nil, os.ErrNotExist
+	}
+	if data, err := os.ReadFile(p); err == nil {
+		return data, nil
 	}
 	mc.mu.Lock()
 	defer mc.mu.Unlock()
@@ -106,7 +108,11 @@ func (mc *MediaCache) download(ctx context.Context, ref MediaRef) ([]byte, error
 		if e2ee == nil {
 			return nil, ErrNotReady
 		}
-		return e2ee.DownloadFB(ctx, transport.GetIntegral(), whatsmeow.MediaImage)
+		raw, err := e2ee.DownloadFB(ctx, transport.GetIntegral(), whatsmeow.MediaImage)
+		if err == nil && len(raw) > maxImageBytes {
+			return nil, errors.New("image too large")
+		}
+		return raw, err
 	}
 	if ref.URL == "" {
 		return nil, errors.New("no media source")
@@ -141,6 +147,14 @@ func mediaHTTP() *http.Client {
 
 // shrink decodes JPEG/PNG/GIF/WebP, fits it in maxImageSide, and encodes a greyscale JPEG.
 func shrink(raw []byte) ([]byte, error) {
+	// The header first: a small file can claim a size that needs gigabytes to decode.
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil {
+		return nil, fmt.Errorf("decode image: %w", err)
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width*cfg.Height > maxImagePixels {
+		return nil, errors.New("image too large")
+	}
 	src, _, err := image.Decode(bytes.NewReader(raw))
 	if err != nil {
 		return nil, fmt.Errorf("decode image: %w", err)
@@ -165,6 +179,16 @@ func shrink(raw []byte) ([]byte, error) {
 }
 
 // pruneLoop drops cached pictures nobody looked at for a month.
+// Clear deletes every cached picture, for logout.
+func (mc *MediaCache) Clear() {
+	mc.mu.Lock()
+	defer mc.mu.Unlock()
+	entries, _ := os.ReadDir(mc.dir)
+	for _, e := range entries {
+		_ = os.Remove(filepath.Join(mc.dir, e.Name()))
+	}
+}
+
 func (mc *MediaCache) pruneLoop() {
 	for {
 		entries, _ := os.ReadDir(mc.dir)
